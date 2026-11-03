@@ -246,8 +246,9 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
   }
 
   /**
-   * 注入预设自带的引导脚本。注入期间 currentScriptId 指向该脚本 id——引导脚本经
-   * getScriptId() 取得自身身份并登记 regexBinding_scriptId（正则绑定锁定面）。
+   * 注入预设引导脚本。currentScriptId 保持指向最近注入的引导脚本——与酒馆助手把脚本
+   * 放进各自 iframe、getScriptId 在 iframe 生命周期内恒定的语义一致（引导脚本常在
+   * jQuery ready 等异步回调里才取自身身份登记 regexBinding_scriptId）。
    */
   const injectPresetScripts = async (scripts: readonly { id: string; name: string; content: string }[]) => {
     for (const script of scripts) {
@@ -255,13 +256,8 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
         record('script-warning', `缺少脚本注入宿主，跳过预设引导脚本: ${script.name}`)
         continue
       }
-      const previousScriptId = currentScriptId
       currentScriptId = script.id
-      try {
-        options.scriptHost.injectInlineScript(`preset-script-${script.id}`, script.content)
-      } finally {
-        currentScriptId = previousScriptId
-      }
+      options.scriptHost.injectInlineScript(`preset-script-${script.id}`, script.content)
     }
   }
 
@@ -310,7 +306,9 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
 
     exposeGlobals(target) {
       pageGlobal = target
-      target.SillyTavern = { getContext: () => kernel.getContext() }
+      // SillyTavern 全局面除 getContext 外还暴露 extensionSettings：Meowssiah 类引导脚本
+      // 直接写 SillyTavern.extensionSettings.regexBinding_scriptId（酒馆助手脚本域同形状）
+      target.SillyTavern = { getContext: () => kernel.getContext(), extensionSettings }
       target.getScriptId = () => currentScriptId
       target.TavernHelper = { getScriptId: () => currentScriptId, ...createTavernHelperStub(record) }
       if (options.$ !== undefined) target.$ = options.$
