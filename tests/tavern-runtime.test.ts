@@ -246,6 +246,46 @@ describe('酒馆运行时：状态桥（tavern:gate 推送）', () => {
     expect(harness.events.at(-1)).toEqual({ channel: 'tavern:gate', payload: { allowed: false, reason: 'session-closed' } })
     harness.cleanup()
   })
+
+  it('门禁状态不变时不重复推送：普通预设编辑不触发重建，激活预设切换才推送', () => {
+    const harness = createRuntimeHarness({ storeData: scriptPresetData() })
+    harness.runtime.onGateChanged()
+    const gateCount = () => harness.events.filter((event) => event.channel === 'tavern:gate').length
+    expect(gateCount()).toBe(1)
+
+    // 与门禁无关的普通块文本编辑：allowed / 原因 / 激活预设均不变 → 不推送
+    const edited = harness.promptStore.get().store
+    harness.promptStore.save({
+      ...edited,
+      presets: edited.presets.map((preset) =>
+        preset.id === 'spreset-1'
+          ? { ...preset, blocks: preset.blocks.map((block) => ({ ...block, content: `${block.content}（修订）` })) }
+          : preset
+      )
+    })
+    harness.runtime.onGateChanged()
+    expect(gateCount()).toBe(1)
+
+    // 激活预设切换：兼容层须拿到新预设的引导状态 → 再次推送
+    const switched = scriptPresetData()
+    switched.activePresetId = 'spreset-2'
+    switched.presets = [...switched.presets, { ...switched.presets[0], id: 'spreset-2', name: 'SPreset 第二预设' }]
+    harness.promptStore.save(switched)
+    harness.runtime.onGateChanged()
+    expect(gateCount()).toBe(2)
+    harness.cleanup()
+  })
+
+  it('会话关闭推送记录签名：重开会话后同门禁状态仍会重新推送', () => {
+    const harness = createRuntimeHarness({ storeData: scriptPresetData() })
+    const gateCount = () => harness.events.filter((event) => event.channel === 'tavern:gate').length
+    harness.runtime.onGateChanged()
+    harness.runtime.onSessionClosed()
+    harness.runtime.onSessionOpened()
+    expect(gateCount()).toBe(3)
+    expect(harness.events.at(-1)).toEqual({ channel: 'tavern:gate', payload: { allowed: true } })
+    harness.cleanup()
+  })
 })
 
 describe('酒馆运行时：service-router 集成', () => {

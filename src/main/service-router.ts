@@ -963,6 +963,8 @@ export function createServiceRouter(deps: ServiceRouterDependencies): ServiceRou
     },
     async dispose() {
       eventListeners.clear()
+      // 状态桥先行结清：挂起的改写往返立即按原载荷照发，不把 5 秒定时器拖进进程退出
+      tavernRuntime?.dispose()
       await presetConversion.dispose()
       await store.closeAll()
     },

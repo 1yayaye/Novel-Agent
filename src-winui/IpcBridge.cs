@@ -163,6 +163,17 @@ public sealed class IpcBridge
                 return;
             }
 
+            // 按来源限制通道面：兼容层页承载预设引导脚本与远程注入脚本（不受信代码），只放行
+            // tavern.* 状态桥协议（通道域由 sidecar 的 tavern-runtime 唯一拥有）；window/dialog
+            // 本机通道与其余 sidecar 域（prompt/chapter/diagnostics/connection 等）仅渲染层可调用，
+            // 防止页内脚本改写门禁状态、读取创作内容或触达本机文件对话框。
+            if (source == MessageSource.Shim && !channel.StartsWith("tavern.", StringComparison.Ordinal))
+            {
+                Debug.WriteLine($"[IpcBridge] Shim webview attempted forbidden channel: {channel}");
+                SendRpcErrorResponse(senderWebView, id, "CHANNEL_FORBIDDEN", $"Shim webview may only invoke tavern.* channels.");
+                return;
+            }
+
             // 按来源标记请求：sidecar 响应据此回传到发起 webview
             _responseTargets[id] = senderWebView;
 

@@ -93,7 +93,8 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
   const pushListeners = new Set<(channel: string, payload: unknown) => void>()
   let shimReport: unknown[] = []
 
-  // 变量与消息状态桥（票据 T5）：sidecar 是事实来源，跨楼层/跨会话存活。
+  // 变量与消息状态桥（票据 T5）：sidecar 进程内存是事实来源，跨兼容层页重建与
+  // 会话切换存活；sidecar 进程重启后变量桶回零、楼层随会话作废（不落盘）。
   // 内核持同步镜像，写操作经 tavern.vars.write / tavern.messages.write 回写到这里，
   // boot 时随 tavern.state.get 的 chatState 注水回去。
   const variableBuckets = new Map<string, Record<string, unknown>>()
@@ -122,6 +123,19 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
         listener(channel, payload)
       } catch { /* 订阅者异常不阻断推送 */ }
     }
+  }
+
+  // 门禁推送变化检测：宿主收到 tavern:gate 即按 allowed 销毁重建/关闭兼容层页（重跑全部
+  // 引导脚本并重新出网拉取远程脚本），重复推送等价于页内脚本被静默重放。因此只在门禁状态
+  // （allowed / 拒绝原因 / 激活预设 / 会话开启）实际变化时推送；普通预设编辑不动这些状态，
+  // 不再触发重建。会话关闭推送也走同一路径记录签名，保证重开时必然重新推送。
+  let lastPushedGate: string | null = null
+  const pushGate = (payload: { allowed: boolean; reason?: string }) => {
+    const store = deps.promptStore.get().store
+    const signature = JSON.stringify({ ...payload, presetId: store.activePresetId ?? null, sessionOpen })
+    if (signature === lastPushedGate) return
+    lastPushedGate = signature
+    push('tavern:gate', payload)
   }
 
   const buildGateDecision = (): { allowed: boolean; reason?: string } => {
@@ -183,7 +197,7 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
       chatCompletionSettings: buildChatCompletionSettings(preset),
       // §2 正则族骨架：全局正则列表由脚本自身维护，锁定 id 由引导脚本登记
       extensionSettings: { regex: [], regexBinding_scriptId: '', preset_allowed_regex: { openai: [] } },
-      // 变量与消息状态注水：sidecar 侧持久化的变量桶与楼层镜像随引导状态回放
+      // 变量与消息状态注水：sidecar 进程内存态的变量桶与楼层镜像随引导状态回放
       chatState: chatState()
     }
   }
@@ -300,7 +314,7 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
 
     onGateChanged() {
       const gate = buildGateDecision()
-      push('tavern:gate', gate.allowed ? { allowed: true } : { allowed: false, reason: gate.reason })
+      pushGate(gate.allowed ? { allowed: true } : { allowed: false, reason: gate.reason })
     },
 
     onSessionOpened() {
@@ -312,7 +326,7 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
       sessionOpen = false
       floors = []
       settlePending(['兼容层会话已关闭，请求已照发'])
-      push('tavern:gate', { allowed: false, reason: 'session-closed' })
+      pushGate({ allowed: false, reason: 'session-closed' })
     },
 
     // MESSAGE_RECEIVED 闭环入口：网关在响应完成后调用。仅会话开启（兼容层页在线）时

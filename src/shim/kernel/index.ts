@@ -33,9 +33,10 @@ export interface TavernBootstrapState {
   chatCompletionSettings: Record<string, unknown> | null
   extensionSettings: Record<string, unknown> | null
   /**
-   * 变量与消息状态注水（票据 T5）：sidecar 侧持久化的 TavernHelper 变量桶（键
+   * 变量与消息状态注水（票据 T5）：sidecar 进程内存态的 TavernHelper 变量桶（键
    * 'global' / 'script:{id}'，与内核写穿透落点一致）与楼层镜像（ctx.chat 元素子集）。
-   * 缺省（旧 sidecar / 测试替身未携带）时内核从空状态起。
+   * 事实来源在 sidecar 内存中——跨兼容层页重建与会话切换存活；sidecar 进程重启后变量桶
+   * 回零、楼层随会话作废（不落盘）。缺省（旧 sidecar / 测试替身未携带）时内核从空状态起。
    */
   chatState?: { variables: Record<string, Record<string, unknown>>; messages: Record<string, unknown>[] }
 }
@@ -97,7 +98,10 @@ const POPUP_TYPE = { TEXT: 1, CONFIRM: 2, INPUT: 3, DISPLAY: 4, CROP: 5 } as con
 const POPUP_RESULT_AFFIRMATIVE = 1
 
 // 凭据字段名黑名单：chatCompletionSettings 进入兼容层前剥离这些字段（无论嵌套深度）。
-const CREDENTIAL_KEY_PATTERN = /(api_key|api_key_.+|^key$|^keys$|_key$|_token$|^token$|^tokens$|_secret$|^secret$|_password$|^password$|^reverse_proxy$)/
+// 匹配对象是 key.toLowerCase()：api.?key 覆盖 api_key/apikey/api-key 及其任意后缀；
+// (^|_)keys?($|_) 覆盖裸 key/keys 与键名中的独立键段（key、keys_url、foo_keys），
+// 不误伤 keyword/keydown 等普通词；其余为 token/secret/password/reverse_proxy 形状。
+const CREDENTIAL_KEY_PATTERN = /(api.?key|(^|_)keys?($|_)|_token$|^token$|^tokens$|_secret$|^secret$|_password$|^password$|^reverse_proxy$)/
 
 /**
  * 正则扩展编辑器内建模板（inject.js:5651 加载 ('regex', 'editor')）。
@@ -149,8 +153,6 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
   // 页面全局面引用：exposeGlobals 的 target。脚本在页面全局作用域包装 fetch，
   // 改写往返据此取「当前」fetch（含脚本包装）执行 wire 级请求。
   let pageGlobal: Record<string, unknown> | null = null
-  // 最近一次 generate 请求体：页面 fetch 接住（可能被「最终请求处理」改写过的）body 后存放
-  let lastGenerateBody: Record<string, unknown> | null = null
 
   const chatCompletionSettings: Record<string, unknown> = {}
   const extensionSettings: Record<string, unknown> = {
@@ -160,7 +162,8 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
   }
 
   // 变量与消息状态桥（票据 T5）：内核持同步镜像（酒馆助手语义是同步调用），sidecar 经
-  // tavern.vars.write / tavern.messages.write 持久化；boot 时随引导状态 chatState 注水。
+  // tavern.vars.write / tavern.messages.write 回写其内存态事实来源；boot 时随引导状态
+  // chatState 注水。
   const variablesStore = createTavernHelperVariablesStore()
   const writeVariableState = (payload: Record<string, unknown>) => {
     void bridge.invoke('tavern.vars.write', payload).catch((error) => {
@@ -174,7 +177,7 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
   }
 
   // MESSAGE_RECEIVED 闭环：sidecar 在网关响应完成后推送楼层，内核放进 ctx.chat 并发事件；
-  // 监听器（非流式输出预处理）就地改写后，与推送时快照比对检出差异并回写 sidecar 持久化。
+  // 监听器（非流式输出预处理）就地改写后，与推送时快照比对检出差异并回写 sidecar 内存态。
   bridge.onEvent('tavern:message-received', async (raw) => {
     const { messageId, type, message } = (raw ?? {}) as { messageId?: unknown; type?: unknown; message?: Record<string, unknown> }
     if (!Number.isInteger(messageId) || !message || typeof message !== 'object') return
@@ -220,6 +223,14 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
   // generate 请求体走页面 fetch——脚本对 fetch 的包装（日志抓取、「最终请求处理」改写，
   // inject.js:2477-2550）在这一层生效。内核 fetch 接住改写后的 body 回传宿主；通道失败
   // 时回传原载荷并落告警（照发语义在内核层立即生效，宿主侧另有 5 秒超时兜底）。
+  //
+  // 捕获按 requestId 一请求一份（rewriteCaptures），经标记头传给页面 fetch 基座归属归属
+  // 请求体：网关队列只按 connectionId 串行，不同连接的改写往返可并发进入本处理器，共享
+  // 单槽会让 A 请求按 B 的 body 照发。脚本包装若重建 init 丢掉标记头，基座无法归属该
+  // 请求体，按「未改写」回传原载荷（与通道失败同语义，宁缺毋串）。
+  const REWRITE_CAPTURE_HEADER = 'x-novel-agent-shim-rewrite'
+  const rewriteCaptures = new Map<string, { body: Record<string, unknown> | null }>()
+
   bridge.onEvent('tavern:rewrite-request', async (raw) => {
     const { requestId, payload: wirePayload } = raw as { requestId: string; payload: Record<string, unknown> }
     if (typeof requestId !== 'string' || !wirePayload) return
@@ -227,15 +238,22 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
     let responded: Record<string, unknown> = wirePayload
     const pageFetch = pageGlobal?.fetch
     if (typeof pageFetch === 'function') {
-      lastGenerateBody = null
+      const capture: { body: Record<string, unknown> | null } = { body: null }
+      rewriteCaptures.set(requestId, capture)
       try {
         await (pageFetch as (input: string, init?: Record<string, unknown>) => Promise<unknown>)(
           '/api/backends/chat-completions/generate',
-          { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(wirePayload) }
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', [REWRITE_CAPTURE_HEADER]: requestId },
+            body: JSON.stringify(wirePayload)
+          }
         )
-        if (lastGenerateBody) responded = lastGenerateBody
+        if (capture.body) responded = capture.body
       } catch (error) {
         record('script-warning', `页面 fetch 覆写通道失败，请求按原载荷照发: ${error instanceof Error ? error.message : String(error)}`)
+      } finally {
+        rewriteCaptures.delete(requestId)
       }
     }
     await bridge.invoke('tavern.rewrite.respond', { requestId, payload: responded })
@@ -254,7 +272,7 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
    */
   const createKernelPageFetch = () => {
     const networkFetch = globalThis.fetch.bind(globalThis)
-    return async (input: unknown, init?: { body?: unknown }) => {
+    return async (input: unknown, init?: { body?: unknown; headers?: unknown }) => {
       const url = typeof input === 'string' ? input : String((input as { url?: unknown })?.url ?? '')
       const jsonResponse = (body: string, status = 200) =>
         new Response(body, { status, headers: { 'content-type': 'application/json' } })
@@ -263,10 +281,21 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
         return jsonResponse(JSON.stringify({ pkgVersion: stVersion }))
       }
       if (url.includes('/api/backends/chat-completions/generate')) {
-        try {
-          lastGenerateBody = JSON.parse(typeof init?.body === 'string' ? init.body : '') as Record<string, unknown>
-        } catch {
-          lastGenerateBody = null
+        // 归属改写捕获：只有携带标记头且对应请求仍在途的 generate 才记录请求体；
+        // 脚本自行发起的 generate 调用（无标记头）不进入任何改写往返。脚本包装重建的
+        // init.headers 可能是 Headers 实例（inject.js:1669 new Headers(...)），两种形状都读。
+        const readHeader = (headers: unknown, name: string): unknown => {
+          const getter = (headers as { get?: (key: string) => unknown } | null)?.get
+          return typeof getter === 'function' ? getter.call(headers, name) : (headers as Record<string, unknown>)?.[name]
+        }
+        const captureId = readHeader(init?.headers, REWRITE_CAPTURE_HEADER)
+        const capture = typeof captureId === 'string' ? rewriteCaptures.get(captureId) : undefined
+        if (capture) {
+          try {
+            capture.body = JSON.parse(typeof init?.body === 'string' ? init.body : '') as Record<string, unknown>
+          } catch {
+            capture.body = null
+          }
         }
         return jsonResponse(JSON.stringify({ choices: [{ message: { content: '' }, finish_reason: 'stop' }] }))
       }

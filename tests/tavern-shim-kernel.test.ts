@@ -222,6 +222,10 @@ describe('shim 内核：密钥隔离与正则族结构', () => {
     claude_model: 'claude-sonnet-4',
     api_key_openai: 'sk-secret-1',
     api_key_custom: 'sk-secret-2',
+    // 无下划线驼峰/键段变体同样命中黑名单；keyword 是普通词，不得误伤
+    apikey: 'sk-no-underscore',
+    keys_url: 'https://keys.example',
+    keyword: '保留我',
     proxy_password: 'pw',
     reverse_proxy: 'https://proxy.example/v1?key=embedded',
     custom_prompt_post_processing: 'none'
@@ -243,6 +247,10 @@ describe('shim 内核：密钥隔离与正则族结构', () => {
     expect(settings.chat_completion_source).toBe('claude')
     expect(settings.api_key_openai).toBeUndefined()
     expect(settings.api_key_custom).toBeUndefined()
+    expect(settings.apikey).toBeUndefined()
+    expect(settings.keys_url).toBeUndefined()
+    // 普通词不误伤：键名只是以 key 开头但不是独立键段的字段保留
+    expect(settings.keyword).toBe('保留我')
     expect(settings.proxy_password).toBeUndefined()
     expect(settings.reverse_proxy).toBeUndefined()
     expect((ctx.extensionSettings as Record<string, unknown>).tavern_helper_token).toBeUndefined()

@@ -111,4 +111,34 @@ describe('shim 内核：页面 fetch 覆写通道', () => {
     expect(respondPayloads[0]).toEqual(wirePayload)
     expect(kernel.diagnostics().some((entry) => entry.kind === 'script-warning' && entry.detail.includes('最终请求处理失败'))).toBe(true)
   })
+
+  it('并发改写往返按 requestId 归属：两个请求同时改写不串包（网关按连接串行、跨连接可并发）', async () => {
+    // 仿 SPreset fetch 包装（inject.js:1662-1671）：解析请求体改写后以 new Headers(...)
+    // 重建 init——标记头必须经 Headers 实例仍可归属；两个改写往返在途时互相交错，
+    // 单槽共享会让先发的请求回传后发请求的 body。
+    const bootstrapScript = `
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = async function (input, init) {
+        if (String(input).includes('/api/backends/chat-completions/generate')) {
+          const request = JSON.parse(init.body);
+          request.stop = ['STOP_' + request.messages[0].content];
+          const headers = new Headers(init?.headers);
+          init = { ...init, headers, body: JSON.stringify(request) };
+        }
+        return originalFetch.apply(this, [input, init]);
+      };
+    `
+    const { kernel, respondPayloads, dispatchRewrite } = createKernelHarness({
+      presetScripts: [{ id: 'helper-1', name: 'SPreset', content: bootstrapScript }]
+    })
+    await kernel.boot()
+
+    const payloadA = { messages: [{ role: 'user', content: 'A' }], stop: [] as string[] }
+    const payloadB = { messages: [{ role: 'user', content: 'B' }], stop: [] as string[] }
+    await Promise.all([dispatchRewrite('req-a', payloadA), dispatchRewrite('req-b', payloadB)])
+
+    expect(respondPayloads).toHaveLength(2)
+    const stops = respondPayloads.map((payload) => (payload as { stop?: string[] }).stop).sort()
+    expect(stops).toEqual([['STOP_A'], ['STOP_B']])
+  })
 })
