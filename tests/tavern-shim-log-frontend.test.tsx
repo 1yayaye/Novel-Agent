@@ -109,7 +109,7 @@ describe('ModelLogDialog：兼容层诊断区', () => {
     render(<ModelLogDialog onClose={vi.fn()} />)
 
     openShimTab()
-    const retryButton = await screen.findByRole('button', { name: /重试拉取/ })
+    const retryButton = (await screen.findByRole('button', { name: /重试拉取/ })) as HTMLButtonElement
     expect(retryButton.disabled).toBe(false)
     fireEvent.click(retryButton)
     await waitFor(() => expect(bridge.tavern.retryScriptFetch).toHaveBeenCalledTimes(1))
@@ -120,7 +120,7 @@ describe('ModelLogDialog：兼容层诊断区', () => {
     render(<ModelLogDialog onClose={vi.fn()} />)
 
     openShimTab()
-    const retryButton = await screen.findByRole('button', { name: /重试拉取/ })
+    const retryButton = (await screen.findByRole('button', { name: /重试拉取/ })) as HTMLButtonElement
     expect(retryButton.disabled).toBe(true)
   })
 
