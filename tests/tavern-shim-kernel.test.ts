@@ -395,6 +395,146 @@ describe('shim 内核：脚本执行门禁与远程脚本注入', () => {
   })
 })
 
+describe('shim 内核：变量与消息状态桥（票据 T5，sidecar 持久化 + RPC 写穿透）', () => {
+  it('boot 注水 chatState.variables：TavernHelper.getVariables 同步读回 sidecar 侧变量桶', async () => {
+    const bridge = createBridgeDouble({
+      state: {
+        chatState: {
+          variables: {
+            global: { 全局计数: 3 },
+            'script:helper-1': { 'locked-regexes': [{ id: 'r1' }] }
+          },
+          messages: []
+        }
+      }
+    })
+    const kernel = createTavernShimKernel(bridge)
+    await kernel.boot()
+    const helper = ((): { getVariables: (input?: unknown) => Record<string, unknown> } => {
+      const target: Record<string, unknown> = {}
+      kernel.exposeGlobals(target)
+      return target.TavernHelper as never
+    })()
+
+    expect(helper.getVariables({ type: 'script', script_id: 'helper-1' })).toEqual({ 'locked-regexes': [{ id: 'r1' }] })
+    expect(helper.getVariables()).toEqual({ 全局计数: 3 })
+  })
+
+  it('变量写入本地即时生效并写穿透 tavern.vars.write（op 与桶身份原样落 sidecar）', async () => {
+    const bridge = createBridgeDouble()
+    const kernel = createTavernShimKernel(bridge)
+    await kernel.boot()
+    const target: Record<string, unknown> = {}
+    kernel.exposeGlobals(target)
+    const helper = target.TavernHelper as {
+      getVariables: (input?: unknown) => Record<string, unknown>
+      insertOrAssignVariables: (input: unknown) => void
+      replaceVariables: (input: unknown) => void
+      deleteVariable: (input: unknown) => void
+    }
+
+    helper.insertOrAssignVariables({ type: 'script', script_id: 'helper-1', variables: { a: 1 } })
+    expect(helper.getVariables({ type: 'script', script_id: 'helper-1' })).toEqual({ a: 1 })
+    helper.replaceVariables({ variables: { b: 2 } })
+    helper.deleteVariable({ name: 'b' })
+
+    const writes = bridge.invocations.filter((call) => call.channel === 'tavern.vars.write')
+    expect(writes).toEqual([
+      { channel: 'tavern.vars.write', payload: { op: 'insertOrAssign', type: 'script', script_id: 'helper-1', variables: { a: 1 } } },
+      { channel: 'tavern.vars.write', payload: { op: 'replace', variables: { b: 2 } } },
+      { channel: 'tavern.vars.write', payload: { op: 'delete', name: 'b' } }
+    ])
+    expect(helper.getVariables()).toEqual({})
+  })
+})
+
+describe('shim 内核：MESSAGE_RECEIVED 闭环（楼层推送 → 事件 → 改写回写）', () => {
+  it('tavern:message-received 推送把楼层放进 ctx.chat 并发 MESSAGE_RECEIVED(messageId, type)', async () => {
+    const bridge = createBridgeDouble()
+    const kernel = createTavernShimKernel(bridge)
+    await kernel.boot()
+    const received: unknown[][] = []
+    kernel.eventBus.on(EVENT_TYPES.MESSAGE_RECEIVED, (...args: unknown[]) => { received.push(args) })
+
+    await bridge.emitToKernel('tavern:message-received', {
+      messageId: 0,
+      type: 'normal',
+      message: { mes: '第一层', is_user: false, is_system: false, swipe_id: 0 }
+    })
+
+    const ctx = kernel.getContext()
+    expect(ctx.chat[0]).toEqual({ mes: '第一层', is_user: false, is_system: false, swipe_id: 0 })
+    expect(received).toEqual([[0, 'normal']])
+  })
+
+  it('监听器就地改写楼层（非流式输出预处理）后，改写回写 tavern.messages.write 持久化到 sidecar', async () => {
+    const bridge = createBridgeDouble()
+    const kernel = createTavernShimKernel(bridge)
+    await kernel.boot()
+    kernel.eventBus.on(EVENT_TYPES.MESSAGE_RECEIVED, (messageId) => {
+      const message = (kernel.getContext().chat as Record<string, unknown>[])[messageId as number]
+      message.mes = '脚本改写后'
+    })
+
+    await bridge.emitToKernel('tavern:message-received', {
+      messageId: 0,
+      type: 'normal',
+      message: { mes: '原文', is_user: false, is_system: false, swipe_id: 0 }
+    })
+
+    expect(bridge.invocations).toContainEqual({
+      channel: 'tavern.messages.write',
+      payload: { op: 'set', message_id: 0, message: { mes: '脚本改写后', is_user: false, is_system: false, swipe_id: 0 } }
+    })
+  })
+
+  it('监听器未改写楼层时不产生回写', async () => {
+    const bridge = createBridgeDouble()
+    const kernel = createTavernShimKernel(bridge)
+    await kernel.boot()
+    await bridge.emitToKernel('tavern:message-received', {
+      messageId: 0,
+      type: 'normal',
+      message: { mes: '原文', is_user: false, is_system: false, swipe_id: 0 }
+    })
+    expect(bridge.invocations.some((call) => call.channel === 'tavern.messages.write')).toBe(false)
+  })
+
+  it('消息函数子集：createChatMessages 追加楼层并写穿透，getChatMessages 带 message_id 读回，deleteChatMessages 删除', async () => {
+    const bridge = createBridgeDouble({
+      state: { chatState: { variables: {}, messages: [{ mes: '既有楼层', is_user: true, is_system: false, swipe_id: 0 }] } }
+    })
+    const kernel = createTavernShimKernel(bridge)
+    await kernel.boot()
+    const target: Record<string, unknown> = {}
+    kernel.exposeGlobals(target)
+    const helper = target.TavernHelper as {
+      getChatMessages: () => Array<Record<string, unknown>>
+      createChatMessages: (input: unknown) => void
+      deleteChatMessages: (input: unknown) => void
+    }
+
+    helper.createChatMessages({ messages: [{ mes: '新增楼层', is_user: true }] })
+    expect(kernel.getContext().chat[1]).toEqual({ mes: '新增楼层', is_user: true, is_system: false, swipe_id: 0 })
+    expect(bridge.invocations).toContainEqual({
+      channel: 'tavern.messages.write',
+      payload: { op: 'create', message: { mes: '新增楼层', is_user: true, is_system: false, swipe_id: 0 } }
+    })
+
+    await bridge.emitToKernel('tavern:message-received', {
+      messageId: 2,
+      type: 'normal',
+      message: { mes: '助手层', is_user: false, is_system: false, swipe_id: 0 }
+    })
+    expect(helper.getChatMessages().map((floor) => floor.message_id)).toEqual([0, 1, 2])
+
+    helper.deleteChatMessages({ message_id: 1 })
+    // message_id 是数组下标语义（与 ST chat 一致）：删除后后续楼层前移
+    expect(helper.getChatMessages().map((floor) => floor.message_id)).toEqual([0, 1])
+    expect(bridge.invocations).toContainEqual({ channel: 'tavern.messages.write', payload: { op: 'delete', message_id: 1 } })
+  })
+})
+
 describe('shim 内核：wire 级改写往返（主挂点）', () => {
   it('tavern:rewrite-request 推送触发 CHAT_COMPLETION_SETTINGS_READY，监听器对同一对象引用的改写回传宿主', async () => {
     const bridge = createBridgeDouble()
