@@ -388,7 +388,7 @@ describe('shim 内核：脚本执行门禁与远程脚本注入', () => {
     await kernel.boot()
 
     expect(scriptDouble.injected.map((item) => item.code)).toEqual(['// good'])
-    expect(kernel.diagnostics().some((entry) => entry.kind === 'script-warning' && entry.detail.includes(bad))).toBe(true)
+    expect(kernel.diagnostics().some((entry) => entry.kind === 'script-fetch-failed' && entry.detail.includes(bad))).toBe(true)
     // 注入完成后仍发 APP_READY，失败不阻断兼容层启动
     expect(bridge.invocations.some((call) => call.channel === 'tavern.shim.report')).toBe(true)
   })
