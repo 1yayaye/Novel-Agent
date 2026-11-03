@@ -731,6 +731,30 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                     </div>
                   </Card>
 
+                  {/* 脚本执行门禁：全局总闸，默认关闭。与逐预设确认互为双保险 */}
+                  <Card className="p-4 rounded-xl border-[#dacdbe] bg-white flex items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold text-[#2c2523]">允许预设脚本执行</span>
+                        <Badge variant="outline" className="text-[10px] border-[#dacdbe]">默认关闭</Badge>
+                      </div>
+                      <p className="text-[11px] text-[#7d6b59] leading-relaxed">
+                        全局总闸：关闭时任何预设携带的脚本（含远程注入脚本）都不会执行，无论其逐预设确认状态。
+                        导入带脚本的预设时会公示远程地址并要求逐预设确认；两者同时打开才实际执行，可随时关闭。
+                      </p>
+                    </div>
+                    <input
+                      id="script-execution-global"
+                      type="checkbox"
+                      role="switch"
+                      aria-label="允许预设脚本执行"
+                      checked={presetStoreDraft?.scriptExecutionEnabled ?? false}
+                      disabled={savingPresets}
+                      onChange={(e) => setPresetStoreDraft((current) => current ? { ...current, scriptExecutionEnabled: e.target.checked } : current)}
+                      className="h-4 w-4 accent-[#2d6a4f] cursor-pointer shrink-0 mt-0.5"
+                    />
+                  </Card>
+
                   {presetError && (
                     <div role="alert" className="p-3 rounded-xl border border-red-200 bg-red-50 text-xs text-red-700">
                       <p>{presetError}</p>
@@ -828,6 +852,50 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                           </div>
                         )}
                       </Card>
+
+                      {/* 脚本执行门禁：远程脚本清单公示与逐预设确认（仅携带脚本的预设出现） */}
+                      {activePreset.scriptExecution && (
+                        <Card className="p-4 rounded-xl border-amber-300 bg-amber-50/40 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-semibold text-[#2c2523]">远程脚本清单</span>
+                              {activePreset.scriptExecution.confirmed ? (
+                                <Badge variant="outline" className="text-[10px] bg-emerald-50 text-emerald-800 border-emerald-200">已确认</Badge>
+                              ) : (
+                                <Badge variant="outline" className="text-[10px] bg-amber-50 text-amber-800 border-amber-300">未确认（拒绝执行）</Badge>
+                              )}
+                            </div>
+                            <label className="flex items-center gap-1.5 text-xs text-[#2c2523] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                role="switch"
+                                aria-label="启用脚本执行"
+                                checked={activePreset.scriptExecution.confirmed}
+                                disabled={savingPresets}
+                                onChange={(e) => updateActivePreset((p) => ({ ...p, scriptExecution: { confirmed: e.target.checked } }))}
+                                className="h-4 w-4 accent-[#2d6a4f] cursor-pointer"
+                              />
+                              启用脚本执行
+                            </label>
+                          </div>
+                          <p className="text-[11px] text-[#7d6b59] leading-relaxed">
+                            该预设携带酒馆助手脚本。脚本运行时可能从下列远程地址拉取代码并注入执行（远程注入脚本），本地不审核其内容；
+                            未逐预设确认前一律拒绝执行，实际执行还需打开全局开关「允许预设脚本执行」。
+                          </p>
+                          {(activePreset.remoteScripts?.length ?? 0) > 0 ? (
+                            <ul className="space-y-1">
+                              {activePreset.remoteScripts!.map((entry) => (
+                                <li key={entry.url} className="text-[11px] flex flex-wrap items-baseline gap-x-2">
+                                  <span className="font-mono text-[#2c2523] break-all">{entry.url}</span>
+                                  <span className="text-[#7d6b59]">来自脚本：{entry.foundIn.join('、')}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="text-[11px] text-[#7d6b59]">脚本内容中未发现远程 URL；脚本本体随预设文件保存在本地。</p>
+                          )}
+                        </Card>
+                      )}
 
                       <div className="flex items-center justify-between text-xs text-[#7d6b59] px-1">
                         <span className="font-semibold text-[#2c2523]">提示词 Block 列表 ({activePreset.blocks.length} 项)</span>

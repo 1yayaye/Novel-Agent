@@ -17,7 +17,7 @@ import { compilePromptMessages } from './prompt-runtime'
 import { PROMPT_MARKERS, TASK_PROTOCOLS } from './prompt-preset'
 import { presetContentFingerprint, PromptSettingsStore } from './prompt-store'
 import { TAVERN_CONVERSION_REFERENCE as reference } from './tavern-conversion-reference'
-import { cleanTavernContent, detectBlockMarker, expandTavernVariables, resolveTavernPromptOrder, resolveTavernVariables } from './tavern-importer'
+import { cleanTavernContent, collectTavernScripts, detectBlockMarker, expandTavernVariables, resolveTavernPromptOrder, resolveTavernVariables, type TavernScriptInventory } from './tavern-importer'
 
 type SourceItem = PresetSourceItem & { text: string }
 type ConvertedBlockDraft = {
@@ -67,6 +67,8 @@ type Source = {
   localDecisions: Map<string, ItemDecision>
   activePrompts: ActivePromptItem[]
   activeExtensions: ExtensionDigest[]
+  // 脚本执行门禁的来源事实：预设携带的脚本与脚本内容中的远程 URL
+  scripts: TavernScriptInventory
   native?: NovelPromptPreset
 }
 type RecordValue = Record<string, unknown>
@@ -208,6 +210,7 @@ function readSource(input: PresetConversionInput): Source {
     return {
       name: parsed.data.name, fingerprint, characters: input.jsonContent.length, items: [],
       localDecisions: new Map(), activePrompts: [], activeExtensions: [],
+      scripts: { hasScripts: false, remoteScripts: [] },
       native: { ...parsed.data, id: randomUUID(), createdAt: Date.now(), updatedAt: Date.now() }
     }
   }
@@ -411,7 +414,8 @@ function readSource(input: PresetConversionInput): Source {
     items,
     localDecisions,
     activePrompts,
-    activeExtensions
+    activeExtensions,
+    scripts: collectTavernScripts(root)
   }
 }
 
@@ -860,7 +864,15 @@ export class PresetConversionService {
       this.normalizeStructuralSlots(blocks)
 
       const now = Date.now()
-      const preset: NovelPromptPreset = { id: randomUUID(), name: source.name, blocks, createdAt: now, updatedAt: now }
+      const preset: NovelPromptPreset = {
+        id: randomUUID(),
+        name: source.name,
+        blocks,
+        // 携带脚本的预设进入脚本执行门禁：公示远程清单并默认未确认（拒绝执行）
+        ...(source.scripts.hasScripts ? { remoteScripts: source.scripts.remoteScripts, scriptExecution: { confirmed: false } } : {}),
+        createdAt: now,
+        updatedAt: now
+      }
       this.validateCompiled(preset)
       this.assertCurrent(job)
       const warnings = [
@@ -879,6 +891,7 @@ export class PresetConversionService {
         convertedFingerprint: presetContentFingerprint(preset),
         modified: false,
         compatibility: 'ai-adapted-static',
+        ...(source.scripts.hasScripts ? { remoteScripts: source.scripts.remoteScripts } : {}),
         items: reportItems,
         warnings,
         usage: structuredClone(job.status.usage)
