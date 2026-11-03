@@ -60,6 +60,7 @@ import {
   GetInstructionPresetInputSchema,
   GetKnowledgeEntryInputSchema,
   GetLatestChapterOutlineInputSchema,
+  GetModelLogInputSchema,
   GetReportInputSchema,
   GetSnapshotInputSchema,
   GetStyleSampleInputSchema,
@@ -86,6 +87,7 @@ import {
   ListInstructionPresetsInputSchema,
   ResetInstructionPresetsInputSchema,
   ListKnowledgeEntriesInputSchema,
+  ListModelLogsResultSchema,
   ListRecentProjectsResultSchema,
   ListReportsInputSchema,
   ListSnapshotsInputSchema,
@@ -140,6 +142,8 @@ import {
   ListRemoteModelsResultSchema,
   LogStateResultSchema,
   ModelConnectionSummarySchema,
+  ModelLogEntrySchema,
+  ModelLogSummarySchema,
   SetDetailedLoggingInputSchema,
   SetTaskRouteInputSchema,
   TaskDetailSchema,
@@ -349,6 +353,7 @@ export function createServiceRouter(deps: ServiceRouterDependencies): ServiceRou
     })
   }
   analysisRunner?.setCallbacks({ onProgress: (event) => emit('task:progress', event) })
+  diagnostics?.setModelLogListener((summary) => emit('diagnostics:model-log', summary))
 
   type HandlerFn = (payload: unknown) => Promise<{ ok: true; value: unknown } | { ok: false; error: unknown }>
   const methods = new Map<string, HandlerFn>()
@@ -614,6 +619,18 @@ export function createServiceRouter(deps: ServiceRouterDependencies): ServiceRou
   register('diagnostics.clearDetailedLogs', z.undefined(), SuccessResultSchema, () => {
     if (!diagnostics) return { success: true }
     return diagnostics.clearDetailedLogs()
+  })
+  register('diagnostics.getModelLogs', z.undefined(), ListModelLogsResultSchema, () => {
+    if (!diagnostics) return { entries: [] }
+    return { entries: diagnostics.getModelLogs() }
+  })
+  register('diagnostics.getModelLog', GetModelLogInputSchema, z.object({ entry: ModelLogEntrySchema.nullable() }), (input) => {
+    if (!diagnostics) return { entry: null }
+    return { entry: diagnostics.getModelLog(input.id) }
+  })
+  register('diagnostics.clearModelLogs', z.undefined(), SuccessResultSchema, () => {
+    if (!diagnostics) return { success: true }
+    return diagnostics.clearModelLogs()
   })
 
   // Analysis namespace

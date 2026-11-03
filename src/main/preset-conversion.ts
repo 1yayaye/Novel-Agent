@@ -81,6 +81,15 @@ type Job = {
 const terminalStates = new Set(['ready', 'failed', 'cancelled'])
 const markerEnumValues = PROMPT_MARKERS.map((marker) => `marker.${marker}`) as [string, ...string[]]
 
+// 模型偶发把 JSON null 写成字符串 "null"/"undefined"/"none"：schema 层归一为 null，
+// 让网关内部的修复重试能看到可通过的输出，而不是直接判 MODEL_OUTPUT_INVALID。
+function nullPlaceholder<T extends z.ZodType>(inner: T): z.ZodType<T['_output'], unknown> {
+  return z.preprocess(
+    (value) => (typeof value === 'string' && /^(?:null|undefined|none|)$/i.test(value.trim()) ? null : value),
+    inner
+  )
+}
+
 const globalAnalysisSchema = z.strictObject({
   globalSummary: z.string().min(1).max(3000),
   historySourceId: z.string().nullable(),
@@ -102,8 +111,10 @@ const promptConversionSchema = z.strictObject({
     role: z.enum(['system', 'user', 'assistant']),
     position: z.enum(['relative', 'in_chat']),
     depth: z.number().int().min(0).max(10000),
-    marker: z.enum(markerEnumValues).nullable(),
-    rewrittenContent: z.string().max(40000).nullable()
+    // 模型偶发把 JSON null 写成字符串 "null"/"undefined"/"none"（实测 Meowssiah 两批都出现过），
+    // 在 schema 层归一为 null，否则网关内部修复重试也无法通过校验。
+    marker: nullPlaceholder(z.enum(markerEnumValues).nullable()),
+    rewrittenContent: nullPlaceholder(z.string().max(40000).nullable())
   })).min(1)
 })
 
@@ -745,7 +756,8 @@ export class PresetConversionService {
    - 若条目包含未展开的宏（unresolvedMacros 非空，如 {{getvar::...}} 或 {{思考内容}}），必须结合 globalSummary 将其改写为无双花括号的静态中文说明或具体写作要求。
    - 若条目是思维链标签包装器（如单独的 <thinking>、</thinking> 或要求输出 <thinking>{{思考内容}}</thinking> 的格式块），请将纯开闭标签块设为 "ignored"（reason 说明正文任务不输出思维链标签），或将包含实质构思指令的思考块改写为“在内部静默完成构思规划，仅直接输出小说正文，不输出 <thinking> 标签”，并在 losses 中记录“已将显式思维链输出改为内部静默构思”。
    - 若条目包含单人角色扮演（RP）限制、等待玩家输入或末尾给出行动选项，请改写为作者掌控的长篇小说叙事规范。
-3. 唯一插槽约束：只有 historySourceId 可设为 "marker.history"，只有 taskSourceId 可设为 "marker.task"；切勿给多个块分配 marker.history 或 marker.task。`,
+3. 唯一插槽约束：只有 historySourceId 可设为 "marker.history"，只有 taskSourceId 可设为 "marker.task"；切勿给多个块分配 marker.history 或 marker.task。
+4. 其余资料插槽（project_rules、knowledge、style_samples、synopsis、references、suggestions、outlines、preset、target）每个值至多允许一条条目；文风、格式、叙事规范等普通创作提示词一律返回 marker: null。切勿把多条内容块都标成 marker.project_rules。`,
           batchInput
         )
 
@@ -882,18 +894,24 @@ export class PresetConversionService {
   }
 
   private normalizeStructuralSlots(blocks: PresetBlock[]): void {
-    // 1. Deduplicate marker.history and marker.task among enabled blocks
-    for (const marker of ['marker.history', 'marker.task'] as const) {
+    // 1. 每个资料插槽只保留一个挂载点；模型可能给全部内容块盖上同一个插槽标记
+    // （实测 Meowssiah 全部 adapted 条目被标为 marker.project_rules），多余块降级为
+    // 普通创作块（保留内容与启用态），否则编译校验找不到任何普通创作提示词。
+    const contentSlotMarkers = [
+      'marker.project_rules', 'marker.knowledge', 'marker.outlines', 'marker.synopsis',
+      'marker.style_samples', 'marker.references', 'marker.suggestions', 'marker.preset', 'marker.target'
+    ] as const
+    for (const marker of [...contentSlotMarkers, 'marker.history', 'marker.task'] as const) {
       const matching = blocks.filter((b) => b.enabled && b.marker === marker)
       if (matching.length > 1) {
-        const keep = marker === 'marker.history'
-          ? (matching.find((b) => !b.content.trim()) ?? matching[0])
-          : (matching.find((b) => !b.content.trim()) ?? matching[matching.length - 1])
+        const keep = marker === 'marker.task'
+          ? (matching.find((b) => !b.content.trim()) ?? matching[matching.length - 1])
+          : (matching.find((b) => !b.content.trim()) ?? matching[0])
         for (const block of matching) {
           if (block.id === keep.id) continue
           block.marker = undefined
           if (!block.content.trim()) block.enabled = false
-        }
+          }
       }
     }
 

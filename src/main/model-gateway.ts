@@ -12,6 +12,7 @@ import {
 } from '../shared/project'
 import { ConnectionStore, getFinalEndpointUrl, getModelsEndpointUrl, validateBaseUrl } from './connection-store'
 import type { DiagnosticsService } from './diagnostics'
+import type { ModelLogEntry, ModelLogError } from '../shared/contracts/system'
 import { ProjectError } from './project-store'
 
 const CONTENT_REQUEST_TIMEOUT_MS = 10 * 60 * 1000
@@ -33,6 +34,12 @@ function applyToolsToPayload(payload: Record<string, unknown>, options: ChatComp
       payload.tool_choice = options.toolChoice
     }
   }
+}
+
+// 模型日志的错误归一：ProjectError 自带 code，其余（网络错误、AbortError 等）统一归为 UNKNOWN_ERROR。
+function modelLogError(error: unknown): ModelLogError {
+  if (error instanceof ProjectError) return { code: error.code, message: error.message }
+  return { code: 'UNKNOWN_ERROR', message: error instanceof Error ? error.message : String(error) }
 }
 
 interface RequestBudget {
@@ -897,7 +904,7 @@ export class ModelGateway {
       }
 
       try {
-        return await this.performStreamingFetch(connection, secret, options)
+        return await this.performStreamingFetch(connection, secret, options, attempts)
       } catch (error) {
         if (options.signal?.aborted) {
           throw new ProjectError('TASK_CANCELLED', '任务已由作者取消')
@@ -960,6 +967,8 @@ export class ModelGateway {
         throw new ProjectError('TASK_CANCELLED', '任务已由作者取消')
       }
 
+      let modelLogEntry: ModelLogEntry | undefined
+      let httpStatus: number | null = null
       try {
         this.assertRequestAllowed(connection, options)
         const { url } = getFinalEndpointUrl(connection.baseUrl, 'chat')
@@ -989,6 +998,16 @@ export class ModelGateway {
         }
         applyToolsToPayload(payload, options)
 
+        modelLogEntry = this.diagnostics?.recordModelRequest({
+          connection: { id: connection.id, name: connection.name, model: connection.model },
+          url,
+          taskType: options.taskType,
+          taskId: options.taskId,
+          attempt: attempts,
+          transport: 'non_stream',
+          requestPayload: payload
+        })
+
         const activityBudget = createRequestBudget(options.signal, STREAM_IDLE_TIMEOUT_MS, '结构化模型请求超过60秒无数据')
         try {
           const response = await fetch(url, {
@@ -998,6 +1017,7 @@ export class ModelGateway {
             signal: activityBudget.signal,
             redirect: 'error'
           })
+          httpStatus = response.status
 
           if (!response.ok) {
             const errText = await readResponseTextWithActivity(response, activityBudget).catch(() => '')
@@ -1064,6 +1084,19 @@ export class ModelGateway {
             outputTokens: usage?.completionTokens
           })
 
+          if (modelLogEntry) {
+            this.diagnostics?.recordModelResponse(modelLogEntry.id, {
+              httpStatus: response.status,
+              finishReason: finishReason ?? null,
+              text,
+              toolCalls: toolCalls
+                ? toolCalls.map((tc, i) => ({ index: tc.index ?? i, name: tc.function.name, arguments: tc.function.arguments }))
+                : null,
+              usage: usage ?? null,
+              durationMs
+            })
+          }
+
           return { text, usage, toolCalls }
         } catch (error) {
           if (activityBudget.timedOut()) {
@@ -1074,6 +1107,12 @@ export class ModelGateway {
           activityBudget.dispose()
         }
       } catch (error) {
+        if (modelLogEntry) {
+          this.diagnostics?.recordModelResponse(modelLogEntry.id, {
+            httpStatus,
+            error: modelLogError(error)
+          })
+        }
         if (options.signal?.aborted) {
           throw new ProjectError('TASK_CANCELLED', '任务已由作者取消')
         }
@@ -1108,7 +1147,8 @@ export class ModelGateway {
   private async performStreamingFetch(
     connection: ModelConnectionSummary,
     secret: { apiKey?: string; customHeaders?: Record<string, string> },
-    options: ChatCompletionOptions
+    options: ChatCompletionOptions,
+    attempt: number
   ): Promise<AsyncIterable<ChatStreamChunk>> {
     this.assertRequestAllowed(connection, options)
     const { url } = getFinalEndpointUrl(connection.baseUrl, 'chat')
@@ -1142,6 +1182,17 @@ export class ModelGateway {
     }
     applyToolsToPayload(payload, options)
 
+    const modelLogEntry = this.diagnostics?.recordModelRequest({
+      connection: { id: connection.id, name: connection.name, model: connection.model },
+      url,
+      taskType: options.taskType,
+      taskId: options.taskId,
+      attempt,
+      transport: 'stream',
+      requestPayload: payload
+    })
+    const diagnostics = this.diagnostics
+
     const activityBudget = createRequestBudget(options.signal, STREAM_IDLE_TIMEOUT_MS, '模型流式请求超过60秒无数据')
     let response: Response
     try {
@@ -1154,11 +1205,12 @@ export class ModelGateway {
       })
     } catch (error) {
       const timedOut = activityBudget.timedOut()
+      const failure = timedOut ? new ProjectError('CONNECTION_FAILED', activityBudget.timeoutMessage) : error
       activityBudget.dispose()
-      if (timedOut) {
-        throw new ProjectError('CONNECTION_FAILED', activityBudget.timeoutMessage)
+      if (modelLogEntry) {
+        diagnostics?.recordModelResponse(modelLogEntry.id, { httpStatus: null, error: modelLogError(failure) })
       }
-      throw error
+      throw failure
     }
 
     if (!response.ok) {
@@ -1179,6 +1231,11 @@ export class ModelGateway {
           throw new ProjectError('CONNECTION_FAILED', `服务端错误 (HTTP ${response.status})：${errText.slice(0, 200)}`)
         }
         throw new ProjectError('CONNECTION_FAILED', `请求失败 (HTTP ${response.status})：${errText.slice(0, 200)}`)
+      } catch (error) {
+        if (modelLogEntry) {
+          diagnostics?.recordModelResponse(modelLogEntry.id, { httpStatus: response.status, error: modelLogError(error) })
+        }
+        throw error
       } finally {
         activityBudget.dispose()
       }
@@ -1186,7 +1243,11 @@ export class ModelGateway {
 
     if (!response.body) {
       activityBudget.dispose()
-      throw new ProjectError('MODEL_OUTPUT_INVALID', '响应缺少数据流')
+      const failure = new ProjectError('MODEL_OUTPUT_INVALID', '响应缺少数据流')
+      if (modelLogEntry) {
+        diagnostics?.recordModelResponse(modelLogEntry.id, { httpStatus: response.status, error: modelLogError(failure) })
+      }
+      throw failure
     }
 
     const reader = response.body.getReader()
@@ -1197,6 +1258,54 @@ export class ModelGateway {
       let normalCompletion = false
       let bodyComplete = false
       let finishReason: string | undefined
+
+      // 模型日志累积：经 emit 的每个增量先记入本地聚合（文本拼接、工具调用按 index 合并），首块内容时间作为 ttft。
+      let recorded = false
+      let loggedText = ''
+      const loggedToolCalls = new Map<number, { name: string; arguments: string }>()
+      let loggedUsage: TokenUsage | undefined
+      let firstContentAt: number | undefined
+      const streamStartedAt = modelLogEntry?.startedAt ?? Date.now()
+
+      const emit = (chunk: ChatStreamChunk): ChatStreamChunk => {
+        if (chunk.text || (chunk.toolCalls && chunk.toolCalls.length > 0)) {
+          firstContentAt ??= Date.now()
+        }
+        if (chunk.text) {
+          loggedText += chunk.text
+        }
+        if (chunk.toolCalls) {
+          for (let i = 0; i < chunk.toolCalls.length; i++) {
+            const tc = chunk.toolCalls[i]
+            const idx = tc.index ?? i
+            const existing = loggedToolCalls.get(idx) || { name: tc.function?.name || '', arguments: '' }
+            if (tc.function?.name) existing.name = tc.function.name
+            if (tc.function?.arguments) existing.arguments += tc.function.arguments
+            loggedToolCalls.set(idx, existing)
+          }
+        }
+        if (chunk.usage) {
+          loggedUsage = chunk.usage
+        }
+        return chunk
+      }
+
+      const recordOutcome = (error?: ModelLogError): void => {
+        if (recorded || !modelLogEntry) return
+        recorded = true
+        diagnostics?.recordModelResponse(modelLogEntry.id, {
+          httpStatus: response.status,
+          finishReason: finishReason ?? null,
+          text: loggedText,
+          toolCalls: loggedToolCalls.size > 0
+            ? [...loggedToolCalls.entries()].sort((a, b) => a[0] - b[0]).map(([index, tc]) => ({ index, name: tc.name, arguments: tc.arguments }))
+            : null,
+          usage: loggedUsage ?? null,
+          ttftMs: firstContentAt !== undefined ? firstContentAt - streamStartedAt : null,
+          durationMs: Date.now() - streamStartedAt,
+          error: error ?? null
+        })
+      }
 
       const parseLine = (line: string): ChatStreamChunk | undefined => {
         const trimmed = line.trim()
@@ -1292,8 +1401,11 @@ export class ModelGateway {
           for (const line of lines) {
             const chunk = parseLine(line)
             if (chunk) {
-              yield chunk
-              if (chunk.done) return
+              yield emit(chunk)
+              if (chunk.done) {
+                recordOutcome()
+                return
+              }
             }
           }
         }
@@ -1302,8 +1414,11 @@ export class ModelGateway {
         for (const line of buffer.split(/\r?\n/)) {
           const chunk = parseLine(line)
           if (chunk) {
-            yield chunk
-            if (chunk.done) return
+            yield emit(chunk)
+            if (chunk.done) {
+              recordOutcome()
+              return
+            }
           }
         }
 
@@ -1313,12 +1428,27 @@ export class ModelGateway {
 
         normalCompletion = true
         yield { text: '', done: true }
+        recordOutcome()
       } catch (error) {
+        let failure: unknown = error
         if (activityBudget.timedOut()) {
-          throw new ProjectError('CONNECTION_FAILED', activityBudget.timeoutMessage)
+          failure = new ProjectError('CONNECTION_FAILED', activityBudget.timeoutMessage)
+        } else if (options.signal?.aborted) {
+          failure = new ProjectError('TASK_CANCELLED', '任务已由作者取消')
         }
-        throw error
+        recordOutcome(modelLogError(failure))
+        throw failure
       } finally {
+        if (!recorded) {
+          // 消费方提前放弃流（break/return）不会进入 catch，这里兜底补记，避免条目停留在 pending。
+          if (normalCompletion) {
+            recordOutcome()
+          } else if (options.signal?.aborted) {
+            recordOutcome({ code: 'TASK_CANCELLED', message: '任务已由作者取消' })
+          } else {
+            recordOutcome({ code: 'CONNECTION_FAILED', message: '流未消费完' })
+          }
+        }
         if (!bodyComplete) {
           try {
             await reader.cancel()

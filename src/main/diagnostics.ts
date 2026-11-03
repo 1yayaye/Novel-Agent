@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { ProjectErrorCodeSchema } from '../shared/contracts/system'
 import type { LogStateResult, SuccessResult } from '../shared/project'
+import type { ModelLogEntry, ModelLogResponse, ModelLogSummary } from '../shared/contracts/system'
 
 export interface TaskLogEvent {
   taskId?: string
@@ -15,17 +16,36 @@ export interface TaskLogEvent {
   error?: string
 }
 
+export interface ModelLogRequestInput {
+  connection: { id: string; name: string; model: string }
+  url: string
+  taskType?: string
+  taskId?: string
+  attempt: number
+  transport: 'stream' | 'non_stream'
+  requestPayload: unknown
+}
+
+// 内存环形缓冲与落盘共用同一上限：超出后淘汰最旧条目；落盘总量再受 32MB 硬顶约束。
+const MODEL_LOG_CAPACITY = 60
+const MODEL_LOG_FILE_MAX_BYTES = 32 * 1024 * 1024
+
 export class DiagnosticsService {
   private detailedLoggingEnabled = false
   private currentSessionId: string
   private sessionLogDir: string
   private baseLogsDir: string
+  private readonly modelLogPath: string
+  private modelLogBuffer: ModelLogEntry[] = []
+  private modelLogLoaded = false
+  private modelLogListener?: (summary: ModelLogSummary) => void
 
   constructor(private readonly dataPath: string) {
     this.baseLogsDir = join(dataPath, 'logs')
     mkdirSync(this.baseLogsDir, { recursive: true })
     this.currentSessionId = `session-${Date.now()}-${randomUUID().slice(0, 6)}`
     this.sessionLogDir = join(this.baseLogsDir, this.currentSessionId)
+    this.modelLogPath = join(this.baseLogsDir, 'model-log.jsonl')
     this.cleanLeftoverSessions()
   }
 
@@ -102,6 +122,81 @@ export class DiagnosticsService {
     } catch {}
   }
 
+  // 模型通信日志：始终记录每次 chat completions 的请求 payload 与返回原文（有界：内存 60 条 + model-log.jsonl）。
+  // 只记请求体不记 headers——Authorization 等密钥只出现在 headers 里，payload 本身无需脱敏（参见 redactHeaders 的过滤规则）。
+  recordModelRequest(input: ModelLogRequestInput): ModelLogEntry {
+    this.ensureModelLogLoaded()
+    const entry: ModelLogEntry = {
+      id: randomUUID(),
+      startedAt: Date.now(),
+      completedAt: null,
+      state: 'pending',
+      connectionName: input.connection.name,
+      connectionId: input.connection.id,
+      model: input.connection.model,
+      url: input.url,
+      taskType: input.taskType ?? null,
+      taskId: input.taskId ?? null,
+      attempt: input.attempt,
+      transport: input.transport,
+      requestPayload: input.requestPayload,
+      response: null
+    }
+    this.modelLogBuffer.push(entry)
+    if (this.modelLogBuffer.length > MODEL_LOG_CAPACITY) {
+      this.modelLogBuffer.shift()
+    }
+    this.appendModelLogLine({ type: 'request', ...entry })
+    this.notifyModelLogListener(entry)
+    return entry
+  }
+
+  recordModelResponse(id: string, patch: Partial<ModelLogResponse>): ModelLogEntry | null {
+    this.ensureModelLogLoaded()
+    const entry = this.modelLogBuffer.find((item) => item.id === id)
+    if (!entry) return null
+    const response: ModelLogResponse = {
+      httpStatus: patch.httpStatus ?? null,
+      finishReason: patch.finishReason ?? null,
+      text: patch.text ?? '',
+      toolCalls: patch.toolCalls ?? null,
+      usage: patch.usage ?? null,
+      ttftMs: patch.ttftMs ?? null,
+      durationMs: patch.durationMs ?? null,
+      error: patch.error ?? null
+    }
+    entry.response = response
+    entry.state = response.error ? 'failed' : 'completed'
+    entry.completedAt = Date.now()
+    this.appendModelLogLine({ type: 'response', id, completedAt: entry.completedAt, ...response })
+    this.notifyModelLogListener(entry)
+    return entry
+  }
+
+  getModelLogs(): ModelLogEntry[] {
+    this.ensureModelLogLoaded()
+    return [...this.modelLogBuffer]
+  }
+
+  getModelLog(id: string): ModelLogEntry | null {
+    this.ensureModelLogLoaded()
+    return this.modelLogBuffer.find((entry) => entry.id === id) ?? null
+  }
+
+  clearModelLogs(): SuccessResult {
+    this.modelLogBuffer = []
+    try {
+      if (existsSync(this.modelLogPath)) {
+        unlinkSync(this.modelLogPath)
+      }
+    } catch {}
+    return { success: true }
+  }
+
+  setModelLogListener(listener: (summary: ModelLogSummary) => void): void {
+    this.modelLogListener = listener
+  }
+
   redactHeaders(headers: Record<string, string>): Record<string, string> {
     const redacted: Record<string, string> = {}
     for (const [key, value] of Object.entries(headers)) {
@@ -139,4 +234,85 @@ export class DiagnosticsService {
       }
     } catch {}
   }
+
+  // JSONL 惰性加载：首次访问时把 request/response 两类行按 id 折叠还原成条目，剪枝后重写文件。
+  private ensureModelLogLoaded(): void {
+    if (this.modelLogLoaded) return
+    this.modelLogLoaded = true
+    try {
+      if (!existsSync(this.modelLogPath)) return
+      let entries = this.foldModelLogLines(readModelLogLines(this.modelLogPath))
+      entries = this.pruneModelLogEntries(entries)
+      if (entries.length > 0) {
+        this.modelLogBuffer = entries
+      }
+    } catch {}
+  }
+
+  private foldModelLogLines(lines: string[]): ModelLogEntry[] {
+    const byId = new Map<string, ModelLogEntry>()
+    for (const line of lines) {
+      let record: Record<string, unknown>
+      try {
+        record = JSON.parse(line) as Record<string, unknown>
+      } catch {
+        continue
+      }
+      if (!record || typeof record !== 'object') continue
+      if (record.type === 'request' && typeof record.id === 'string') {
+        const { type: _type, ...entry } = record
+        byId.set(record.id, entry as unknown as ModelLogEntry)
+      } else if (record.type === 'response' && typeof record.id === 'string' && byId.has(record.id)) {
+        const entry = byId.get(record.id)!
+        const { type: _type, id: _id, completedAt, ...response } = record
+        entry.response = response as unknown as ModelLogResponse
+        entry.state = response.error ? 'failed' : 'completed'
+        entry.completedAt = typeof completedAt === 'number' ? completedAt : null
+      }
+    }
+    return [...byId.values()]
+  }
+
+  // 按条数与总字节数从最旧一端剪枝；发生剪枝时用完整条目重写文件（response 已内嵌，无需单独的 response 行）。
+  private pruneModelLogEntries(entries: ModelLogEntry[]): ModelLogEntry[] {
+    let pruned = false
+    while (entries.length > MODEL_LOG_CAPACITY) {
+      entries.shift()
+      pruned = true
+    }
+    while (entries.length > 0 && this.modelLogEntriesSize(entries) > MODEL_LOG_FILE_MAX_BYTES) {
+      entries.shift()
+      pruned = true
+    }
+    if (pruned) {
+      try {
+        const lines = entries.map((entry) => JSON.stringify({ type: 'request', ...entry }))
+        writeFileSync(this.modelLogPath, lines.length > 0 ? `${lines.join('\n')}\n` : '', 'utf8')
+      } catch {}
+    }
+    return entries
+  }
+
+  private modelLogEntriesSize(entries: ModelLogEntry[]): number {
+    return entries.reduce((total, entry) => total + Buffer.byteLength(JSON.stringify({ type: 'request', ...entry }), 'utf8'), 0)
+  }
+
+  private appendModelLogLine(line: Record<string, unknown>): void {
+    try {
+      appendFileSync(this.modelLogPath, `${JSON.stringify(line)}\n`, 'utf8')
+    } catch {}
+  }
+
+  private notifyModelLogListener(entry: ModelLogEntry): void {
+    if (!this.modelLogListener) return
+    try {
+      const { requestPayload: _payload, response, ...rest } = entry
+      this.modelLogListener({ ...rest, hasResponse: response !== null })
+    } catch {}
+  }
+}
+
+function readModelLogLines(path: string): string[] {
+  const content = readFileSync(path, 'utf8')
+  return content.split('\n').map((line) => line.trim()).filter((line) => line.length > 0)
 }

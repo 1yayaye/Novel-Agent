@@ -992,4 +992,176 @@ describe('ModelGateway with mock HTTP/SSE server', () => {
     })
   })
 
+  describe('model communication log', () => {
+    it('records a completed stream entry with merged tool call deltas and usage', async () => {
+      const conn = store.create({
+        name: 'Logged Stream Model',
+        kind: 'generation',
+        baseUrl: serverUrl,
+        model: 'test-logged-stream-model',
+        isLocalService: true
+      })
+      store.confirmContentTarget(conn.id, calculateContentTargetFingerprint(conn.baseUrl, conn.model))
+
+      requestHandler = (_req, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        res.write('data: {"choices":[{"delta":{"content":"思考中"}}]}\n\n')
+        res.write('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"get_weather","arguments":"{\\"city\\":"}}]}}]}\n\n')
+        res.write('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"北京\\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18}}\n\n')
+        res.write('data: [DONE]\n\n')
+        res.end()
+      }
+
+      const messages = [{ role: 'user' as const, content: '查天气' }]
+      const tools = [{
+        type: 'function' as const,
+        function: { name: 'get_weather', description: '查询天气', parameters: { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] } }
+      }]
+      for await (const _chunk of gateway.chatCompletionStream({ connectionId: conn.id, messages, tools, toolChoice: 'auto' })) {
+        // consume
+      }
+
+      const logs = diagnostics.getModelLogs()
+      expect(logs).toHaveLength(1)
+      const entry = logs[0]
+      expect(entry.transport).toBe('stream')
+      expect(entry.state).toBe('completed')
+      expect(entry.connectionId).toBe(conn.id)
+      expect(entry.connectionName).toBe('Logged Stream Model')
+      expect(entry.model).toBe('test-logged-stream-model')
+      expect(entry.url).toBe(`${serverUrl}/chat/completions`)
+      expect(entry.completedAt).not.toBeNull()
+
+      const payload = entry.requestPayload as Record<string, unknown>
+      expect(payload.messages).toEqual(messages)
+      expect(payload.tools).toEqual(tools)
+      expect(payload.tool_choice).toBe('auto')
+
+      expect(entry.response?.httpStatus).toBe(200)
+      expect(entry.response?.finishReason).toBe('tool_calls')
+      expect(entry.response?.text).toBe('思考中')
+      expect(entry.response?.toolCalls).toEqual([
+        { index: 0, name: 'get_weather', arguments: '{"city":"北京"}' }
+      ])
+      expect(entry.response?.usage).toEqual({ promptTokens: 11, completionTokens: 7, totalTokens: 18 })
+      expect(entry.response?.ttftMs).toBeGreaterThanOrEqual(0)
+      expect(entry.response?.durationMs).toBeGreaterThanOrEqual(0)
+      expect(entry.response?.error).toBeNull()
+    })
+
+    it('records a completed non-stream entry for chatCompletion', async () => {
+      const conn = store.create({
+        name: 'Logged NonStream Model',
+        kind: 'generation',
+        baseUrl: serverUrl,
+        model: 'test-logged-nonstream-model',
+        isLocalService: true
+      })
+      store.confirmContentTarget(conn.id, calculateContentTargetFingerprint(conn.baseUrl, conn.model))
+
+      requestHandler = (_req, res) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({
+          choices: [{ message: { content: '你好' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 }
+        }))
+      }
+
+      const result = await gateway.chatCompletion({
+        connectionId: conn.id,
+        messages: [{ role: 'user', content: '打招呼' }]
+      })
+      expect(result.text).toBe('你好')
+
+      const logs = diagnostics.getModelLogs()
+      expect(logs).toHaveLength(1)
+      expect(logs[0].transport).toBe('non_stream')
+      expect(logs[0].state).toBe('completed')
+      expect(logs[0].attempt).toBe(0)
+      expect(logs[0].response?.httpStatus).toBe(200)
+      expect(logs[0].response?.finishReason).toBe('stop')
+      expect(logs[0].response?.text).toBe('你好')
+      expect(logs[0].response?.usage).toEqual({ promptTokens: 5, completionTokens: 3, totalTokens: 8 })
+      expect(logs[0].response?.toolCalls).toBeNull()
+    })
+
+    it('records a failed entry per retry attempt followed by a completed one', async () => {
+      const conn = store.create({
+        name: 'Logged Retry Model',
+        kind: 'generation',
+        baseUrl: serverUrl,
+        model: 'test-logged-retry-model',
+        isLocalService: true
+      })
+      store.confirmContentTarget(conn.id, calculateContentTargetFingerprint(conn.baseUrl, conn.model))
+
+      let callCount = 0
+      requestHandler = (_req, res) => {
+        callCount++
+        if (callCount === 1) {
+          res.writeHead(500, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ error: 'server exploded' }))
+          return
+        }
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        res.write('data: {"choices":[{"delta":{"content":"第二次成功"}}]}\n\n')
+        res.write('data: [DONE]\n\n')
+        res.end()
+      }
+
+      for await (const _chunk of gateway.chatCompletionStream({
+        connectionId: conn.id,
+        messages: [{ role: 'user', content: '重试我' }]
+      })) {
+        // consume
+      }
+
+      const logs = diagnostics.getModelLogs()
+      expect(logs).toHaveLength(2)
+      expect(logs[0].state).toBe('failed')
+      expect(logs[0].attempt).toBe(0)
+      expect(logs[0].response?.httpStatus).toBe(500)
+      expect(logs[0].response?.error?.code).toBe('CONNECTION_FAILED')
+      expect(logs[1].state).toBe('completed')
+      expect(logs[1].attempt).toBe(1)
+      expect(logs[1].response?.text).toBe('第二次成功')
+    })
+
+    it('records a failed entry with TASK_CANCELLED when the client aborts mid-stream', async () => {
+      const conn = store.create({
+        name: 'Logged Abort Model',
+        kind: 'generation',
+        baseUrl: serverUrl,
+        model: 'test-logged-abort-model',
+        isLocalService: true
+      })
+      store.confirmContentTarget(conn.id, calculateContentTargetFingerprint(conn.baseUrl, conn.model))
+
+      requestHandler = (_req, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        res.write('data: {"choices":[{"delta":{"content":"第一段"}}]}\n\n')
+        // Hang without ending
+      }
+
+      const controller = new AbortController()
+      const streamPromise = (async () => {
+        for await (const chunk of gateway.chatCompletionStream({
+          connectionId: conn.id,
+          messages: [{ role: 'user', content: '中途取消' }],
+          signal: controller.signal
+        })) {
+          controller.abort()
+          void chunk
+        }
+      })()
+      await expect(streamPromise).rejects.toThrowError(ProjectError)
+
+      const logs = diagnostics.getModelLogs()
+      expect(logs).toHaveLength(1)
+      expect(logs[0].state).toBe('failed')
+      expect(logs[0].response?.error?.code).toBe('TASK_CANCELLED')
+      expect(logs[0].completedAt).not.toBeNull()
+    })
+  })
+
 })

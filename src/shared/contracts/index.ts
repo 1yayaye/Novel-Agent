@@ -186,7 +186,10 @@ import {
   IndexStatusResult,
   KeywordSearchInput,
   ListBackupsInput,
+  ListModelLogsResult,
   LogStateResult,
+  ModelLogEntry,
+  ModelLogSummary,
   OpenBackupLocationInput,
   OpenProjectResult,
   ProjectSummary,
@@ -324,6 +327,10 @@ export type NovelAgentApi = {
     getLogState(): Promise<LogStateResult>
     setDetailedLogging(input: z.infer<typeof SetDetailedLoggingInputSchema>): Promise<LogStateResult>
     clearDetailedLogs(): Promise<SuccessResult>
+    getModelLogs(): Promise<ListModelLogsResult>
+    getModelLog(input: { id: string }): Promise<{ entry: ModelLogEntry | null }>
+    clearModelLogs(): Promise<SuccessResult>
+    onModelLog(callback: (summary: ModelLogSummary) => void): () => void
   }
   analysis: {
     exportSummary(input: ExportSummaryInput): Promise<ExportProjectResult | null>

@@ -68,6 +68,7 @@ import {
   GetInstructionPresetInputSchema,
   GetKnowledgeEntryInputSchema,
   GetLatestChapterOutlineInputSchema,
+  GetModelLogInputSchema,
   GetReportInputSchema,
   GetSnapshotInputSchema,
   GetStyleSampleInputSchema,
@@ -94,6 +95,7 @@ import {
   ListInstructionPresetsInputSchema,
   ResetInstructionPresetsInputSchema,
   ListKnowledgeEntriesInputSchema,
+  ListModelLogsResultSchema,
   ListRecentProjectsResultSchema,
   ListReportsInputSchema,
   ListSnapshotsInputSchema,
@@ -148,6 +150,8 @@ import {
   ListRemoteModelsResultSchema,
   LogStateResultSchema,
   ModelConnectionSummarySchema,
+  ModelLogEntrySchema,
+  ModelLogSummarySchema,
   SetDetailedLoggingInputSchema,
   SetTaskRouteInputSchema,
   TaskDetailSchema,
@@ -435,7 +439,11 @@ export function createNovelAgentApi(transport: IpcTransport): NovelAgentApi {
     diagnostics: {
       getLogState: () => invokeApi(transport, 'diagnostics.getLogState', undefined, z.undefined(), LogStateResultSchema),
       setDetailedLogging: (input) => invokeApi(transport, 'diagnostics.setDetailedLogging', input, SetDetailedLoggingInputSchema, LogStateResultSchema),
-      clearDetailedLogs: () => invokeApi(transport, 'diagnostics.clearDetailedLogs', undefined, z.undefined(), SuccessResultSchema)
+      clearDetailedLogs: () => invokeApi(transport, 'diagnostics.clearDetailedLogs', undefined, z.undefined(), SuccessResultSchema),
+      getModelLogs: () => invokeApi(transport, 'diagnostics.getModelLogs', undefined, z.undefined(), ListModelLogsResultSchema),
+      getModelLog: (input) => invokeApi(transport, 'diagnostics.getModelLog', input, GetModelLogInputSchema, z.object({ entry: ModelLogEntrySchema.nullable() })),
+      clearModelLogs: () => invokeApi(transport, 'diagnostics.clearModelLogs', undefined, z.undefined(), SuccessResultSchema),
+      onModelLog: (callback) => subscribeEvent(transport, 'diagnostics:model-log', callback, ModelLogSummarySchema)
     },
     analysis: {
       exportSummary: (input) => invokeApi(transport, 'analysis.exportSummary', input, ExportSummaryInputSchema, ExportProjectResultSchema.nullable()),

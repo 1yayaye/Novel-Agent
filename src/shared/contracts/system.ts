@@ -248,3 +248,68 @@ export type LogStateResult = z.infer<typeof LogStateResultSchema>
 export const SetDetailedLoggingInputSchema = z.object({
   enabled: z.boolean()
 })
+
+// 模型通信日志：每次 chat completions 请求/响应的完整记录（token 用量、工具调用、时序指标）。
+// requestPayload 是发往供应商的 wire 格式请求体（不含 headers，密钥不会进入日志）。
+export const ModelLogUsageSchema = z.object({
+  promptTokens: z.number(),
+  completionTokens: z.number(),
+  totalTokens: z.number()
+})
+export type ModelLogUsage = z.infer<typeof ModelLogUsageSchema>
+
+export const ModelLogToolCallSchema = z.object({
+  index: z.number(),
+  name: z.string(),
+  arguments: z.string()
+})
+export type ModelLogToolCall = z.infer<typeof ModelLogToolCallSchema>
+
+export const ModelLogErrorSchema = z.object({
+  code: z.string(),
+  message: z.string()
+})
+export type ModelLogError = z.infer<typeof ModelLogErrorSchema>
+
+export const ModelLogResponseSchema = z.object({
+  httpStatus: z.number().nullable(),
+  finishReason: z.string().nullable(),
+  text: z.string(),
+  toolCalls: z.array(ModelLogToolCallSchema).nullable(),
+  usage: ModelLogUsageSchema.nullable(),
+  ttftMs: z.number().nullable(),
+  durationMs: z.number().nullable(),
+  error: ModelLogErrorSchema.nullable()
+})
+export type ModelLogResponse = z.infer<typeof ModelLogResponseSchema>
+
+export const ModelLogEntrySchema = z.object({
+  id: z.string(),
+  startedAt: z.number(),
+  completedAt: z.number().nullable(),
+  state: z.enum(['pending', 'completed', 'failed']),
+  connectionName: z.string(),
+  connectionId: z.string(),
+  model: z.string(),
+  url: z.string(),
+  taskType: z.string().nullable(),
+  taskId: z.string().nullable(),
+  attempt: z.number(),
+  transport: z.enum(['stream', 'non_stream']),
+  requestPayload: z.unknown(),
+  response: ModelLogResponseSchema.nullable()
+})
+export type ModelLogEntry = z.infer<typeof ModelLogEntrySchema>
+
+// 列表/推送用的轻量摘要：剥掉大体积的 requestPayload 与 response，用 hasResponse 区分是否已有结果。
+export const ModelLogSummarySchema = ModelLogEntrySchema.omit({ requestPayload: true, response: true }).extend({
+  hasResponse: z.boolean()
+})
+export type ModelLogSummary = z.infer<typeof ModelLogSummarySchema>
+
+export const ListModelLogsResultSchema = z.object({
+  entries: z.array(ModelLogEntrySchema)
+})
+export type ListModelLogsResult = z.infer<typeof ListModelLogsResultSchema>
+
+export const GetModelLogInputSchema = z.object({ id: z.string() })

@@ -24,6 +24,7 @@ import { ContextPreviewDialog } from '../../components/dialogs/ContextPreviewDia
 import { StartAnalysisDialog } from '../../components/dialogs/StartAnalysisDialog'
 import { ConfirmActionDialog } from '../../components/dialogs/ConfirmActionDialog'
 import { BookSummaryDialog } from '../../components/dialogs/BookSummaryDialog'
+import { ModelLogDialog } from '../../components/dialogs/ModelLogDialog'
 import type { TaskType, ContextPreviewInput } from '../../../shared/project'
 
 type CreationDialogPayload = Partial<Pick<ContextPreviewInput, 'taskType' | 'stage' | 'workflowType' | 'outlineId' | 'outlineVersion' | 'chatSessionId' | 'target' | 'instruction' | 'connectionId'>> & {
@@ -293,6 +294,10 @@ export function DialogHost({
           onClose={closeDialog}
           onOpenOutlineEditor={() => openDialog('outline')}
         />
+      )}
+
+      {activeDialog === 'model_log' && (
+        <ModelLogDialog onClose={closeDialog} />
       )}
 
       {activeDialog === 'confirm' && Boolean(dialogPayload) && (
