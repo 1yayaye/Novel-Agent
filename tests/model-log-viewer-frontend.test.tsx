@@ -70,9 +70,16 @@ function mockBridge(initialEntries: ModelLogEntry[]) {
         callback = cb
         return () => { callback = null }
       }),
+      // 兼容层诊断流（票据 T6）：面板挂载即订阅，本文件只关心模型通信视图
+      getShimDiagnostics: vi.fn().mockResolvedValue({ entries: [] }),
+      clearShimDiagnostics: vi.fn().mockResolvedValue({ success: true }),
+      onShimLog: vi.fn().mockReturnValue(() => {}),
       _triggerSummary: (summary: ModelLogSummary) => {
         if (callback) callback(summary)
       }
+    },
+    tavern: {
+      retryScriptFetch: vi.fn().mockResolvedValue({ ok: true })
     }
   }
 }
@@ -126,7 +133,7 @@ describe('ModelLogDialog (model communication console view)', () => {
     expect(screen.getByText(/Streaming request in progress/)).toBeTruthy()
     // 头部元信息
     expect(screen.getByText(/taskType=chat · attempt 1 · stream/)).toBeTruthy()
-    expect(screen.getByText(/（2 条）/)).toBeTruthy()
+    expect(screen.getByText(/模型通信（2）/)).toBeTruthy()
   })
 
   it('updates an existing block in place when a settle event arrives for a known id', async () => {
@@ -159,7 +166,7 @@ describe('ModelLogDialog (model communication console view)', () => {
     // 原位更新：pending 行被替换而不是追加新块
     expect(screen.queryByText(/Streaming request in progress/)).toBeNull()
     expect(screen.getByText(/续写结果。/)).toBeTruthy()
-    expect(screen.getByText(/（1 条）/)).toBeTruthy()
+    expect(screen.getByText(/模型通信（1）/)).toBeTruthy()
   })
 
   it('appends a new block when an event with an unknown id arrives', async () => {
@@ -187,7 +194,7 @@ describe('ModelLogDialog (model communication console view)', () => {
     bridge.diagnostics._triggerSummary(toSummary(fresh))
 
     await screen.findByText(/failed \(RATE_LIMITED\): 请求过于频繁/)
-    expect(screen.getByText(/（2 条）/)).toBeTruthy()
+    expect(screen.getByText(/模型通信（2）/)).toBeTruthy()
     // 旧条目仍在
     expect(screen.getByText(/这是模型的返回文本。/)).toBeTruthy()
   })

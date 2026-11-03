@@ -97,6 +97,7 @@ import {
   ListKnowledgeEntriesInputSchema,
   ListModelLogsResultSchema,
   ListRecentProjectsResultSchema,
+  ListShimDiagnosticsResultSchema,
   ListReportsInputSchema,
   ListSnapshotsInputSchema,
   ListStyleSamplesInputSchema,
@@ -152,6 +153,7 @@ import {
   ModelConnectionSummarySchema,
   ModelLogEntrySchema,
   ModelLogSummarySchema,
+  ShimDiagnosticSchema,
   SetDetailedLoggingInputSchema,
   SetTaskRouteInputSchema,
   TaskDetailSchema,
@@ -443,7 +445,14 @@ export function createNovelAgentApi(transport: IpcTransport): NovelAgentApi {
       getModelLogs: () => invokeApi(transport, 'diagnostics.getModelLogs', undefined, z.undefined(), ListModelLogsResultSchema),
       getModelLog: (input) => invokeApi(transport, 'diagnostics.getModelLog', input, GetModelLogInputSchema, z.object({ entry: ModelLogEntrySchema.nullable() })),
       clearModelLogs: () => invokeApi(transport, 'diagnostics.clearModelLogs', undefined, z.undefined(), SuccessResultSchema),
-      onModelLog: (callback) => subscribeEvent(transport, 'diagnostics:model-log', callback, ModelLogSummarySchema)
+      onModelLog: (callback) => subscribeEvent(transport, 'diagnostics:model-log', callback, ModelLogSummarySchema),
+      getShimDiagnostics: () => invokeApi(transport, 'diagnostics.getShimDiagnostics', undefined, z.undefined(), ListShimDiagnosticsResultSchema),
+      clearShimDiagnostics: () => invokeApi(transport, 'diagnostics.clearShimDiagnostics', undefined, z.undefined(), SuccessResultSchema),
+      onShimLog: (callback) => subscribeEvent(transport, 'diagnostics:shim-log', callback, ShimDiagnosticSchema)
+    },
+    tavern: {
+      // 重试路径（票据 T6）：远程脚本拉取失败后由日志面板触发，向兼容层页推送重试信号
+      retryScriptFetch: () => invokeApi(transport, 'tavern.script.retry', undefined, z.undefined(), z.object({ ok: z.boolean() }))
     },
     analysis: {
       exportSummary: (input) => invokeApi(transport, 'analysis.exportSummary', input, ExportSummaryInputSchema, ExportProjectResultSchema.nullable()),
