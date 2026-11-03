@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
+import { cp, mkdir, writeFile } from 'node:fs/promises'
 import { readFile } from 'node:fs/promises'
-import { cp, mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
 
@@ -64,4 +64,39 @@ await build({
 
 await mkdir(resolve(PROJECT_ROOT, 'out/main'), { recursive: true })
 await cp(resolve(PROJECT_ROOT, 'src/worker/index.cjs'), resolve(PROJECT_ROOT, 'out/main/worker.cjs'))
-console.log('\n[build] done: out/renderer + out/main/{sidecar.cjs,probe.cjs,worker.cjs}')
+
+console.log('\n[build] tavern shim (esbuild)')
+await build({
+  entryPoints: [resolve(PROJECT_ROOT, 'src/shim/main.ts')],
+  outfile: resolve(PROJECT_ROOT, 'out/shim/shim.js'),
+  bundle: true,
+  platform: 'browser',
+  target: 'es2022',
+  format: 'iife',
+  minify: true
+})
+await buildShimModuleFiles()
+await cp(resolve(PROJECT_ROOT, 'src/shim/index.html'), resolve(PROJECT_ROOT, 'out/shim/index.html'))
+
+console.log('\n[build] done: out/renderer + out/main/{sidecar.cjs,probe.cjs,worker.cjs} + out/shim')
+
+// module_imported 通道的静态模块文件：远程注入脚本生成 <script type="module"> 从
+// ./scripts/openai.js 等相对路径 import（inject.js:3250-3277），这些路径必须真实存在。
+// 语义导出面由内核在页面全局 __novelAgentTavernShim 上发布（见 src/shim/main.ts）。
+function buildShimModuleFiles() {
+  const files = {
+    'scripts/openai.js': ['promptManager', 'Message', 'MessageCollection', 'sendOpenAIRequest'],
+    'script.js': ['streamingProcessor', 'displayVersion'],
+    'scripts/preset-manager.js': ['getPresetManager'],
+    'scripts/utils.js': ['equalsIgnoreCaseAndAccents', 'getSanitizedFilename']
+  }
+  return mkdir(resolve(PROJECT_ROOT, 'out/shim/scripts'), { recursive: true }).then(async () => {
+    for (const [file, exports] of Object.entries(files)) {
+      const body = exports.map((name) => `export const ${name} = kernel.${name};`).join('\n')
+      await writeFile(
+        resolve(PROJECT_ROOT, 'out/shim', file),
+        `const kernel = globalThis.__novelAgentTavernShim;\nif (!kernel) throw new Error('酒馆兼容层内核未初始化');\n${body}\n`
+      )
+    }
+  })
+}
