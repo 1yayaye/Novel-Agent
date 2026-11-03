@@ -49,6 +49,12 @@ function modelLogError(error: unknown): ModelLogError {
  */
 export interface TavernRewriteCollaborator {
   rewriteWirePayload(payload: unknown): Promise<{ payload: unknown; warnings: string[] }>
+  /**
+   * MESSAGE_RECEIVED 闭环通知（票据 T5）：chat completion 响应正常完成后调用（非流式与
+   * 流式两条路径一致），携带完整回复文本；TavernRuntime 据此追加楼层并推送兼容层页。
+   * 缺省（未注入或协作对象未实现）时不产生任何行为。
+   */
+  notifyMessageReceived?(notification: { text: string }): void
 }
 
 interface RequestBudget {
@@ -1122,6 +1128,8 @@ export class ModelGateway {
             })
           }
 
+          // MESSAGE_RECEIVED 闭环：正常完成的回复文本交酒馆运行时追加楼层
+          this.rewriteCollaborator?.notifyMessageReceived?.({ text })
           return { text, usage, toolCalls }
         } catch (error) {
           if (activityBudget.timedOut()) {
@@ -1176,6 +1184,8 @@ export class ModelGateway {
     attempt: number
   ): Promise<AsyncIterable<ChatStreamChunk>> {
     this.assertRequestAllowed(connection, options)
+    // sseGenerator 是普通函数声明（this 非箭头绑定），协作对象经局部量捕获传入
+    const rewriteCollaborator = this.rewriteCollaborator
     const { url } = getFinalEndpointUrl(connection.baseUrl, 'chat')
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -1334,6 +1344,11 @@ export class ModelGateway {
         })
       }
 
+      // MESSAGE_RECEIVED 闭环：流式正常完成（收到 done 信号）后通知，文本为增量聚合
+      const notifyCompletion = (): void => {
+        rewriteCollaborator?.notifyMessageReceived?.({ text: loggedText })
+      }
+
       const parseLine = (line: string): ChatStreamChunk | undefined => {
         const trimmed = line.trim()
         if (!trimmed || trimmed.startsWith(':') || !trimmed.startsWith('data:')) return
@@ -1431,6 +1446,7 @@ export class ModelGateway {
               yield emit(chunk)
               if (chunk.done) {
                 recordOutcome()
+                notifyCompletion()
                 return
               }
             }
@@ -1444,6 +1460,7 @@ export class ModelGateway {
             yield emit(chunk)
             if (chunk.done) {
               recordOutcome()
+              notifyCompletion()
               return
             }
           }
@@ -1456,6 +1473,7 @@ export class ModelGateway {
         normalCompletion = true
         yield { text: '', done: true }
         recordOutcome()
+        notifyCompletion()
       } catch (error) {
         let failure: unknown = error
         if (activityBudget.timedOut()) {
