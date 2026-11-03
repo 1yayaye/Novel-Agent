@@ -210,7 +210,7 @@ function readSource(input: PresetConversionInput): Source {
     return {
       name: parsed.data.name, fingerprint, characters: input.jsonContent.length, items: [],
       localDecisions: new Map(), activePrompts: [], activeExtensions: [],
-      scripts: { hasScripts: false, remoteScripts: [] },
+      scripts: { hasScripts: false, remoteScripts: [], tavernScripts: [] },
       native: { ...parsed.data, id: randomUUID(), createdAt: Date.now(), updatedAt: Date.now() }
     }
   }

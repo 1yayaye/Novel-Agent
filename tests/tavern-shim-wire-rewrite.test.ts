@@ -54,7 +54,7 @@ describe('shim 内核：页面 fetch 覆写通道', () => {
   it('exposeGlobals 安装内核 fetch：/version 返回 pkgVersion，generate 端点接住 JSON 请求体', async () => {
     const { kernel, target } = createKernelHarness()
     await kernel.boot()
-    const pageFetch = target.fetch as (input: string, init?: { body?: string }) => Promise<Response>
+    const pageFetch = target.fetch as (input: string, init?: { body?: string; method?: string }) => Promise<Response>
     expect(typeof pageFetch).toBe('function')
 
     const version = await (await pageFetch('/version')).json() as { pkgVersion: string }

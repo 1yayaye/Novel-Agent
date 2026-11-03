@@ -110,6 +110,7 @@ function createBridgeDouble(options: {
     executionAllowed: true,
     preset: { id: 'preset-1', name: 'SPreset 样例' },
     remoteScripts: [],
+    presetScripts: [],
     chatCompletionSettings: null,
     extensionSettings: null,
     ...options.state

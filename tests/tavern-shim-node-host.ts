@@ -78,7 +78,9 @@ function executeModuleScript(kernel: TavernShimKernel, code: string): void {
   const prelude = specs
     .map((_spec, index) => `const { ${specs[index].names.join(', ')} } = window.__shimModuleFaces[${index}];`)
     .join('\n')
-  runAsScript(`${prelude}\n${body}`, 'shim-module')
+  // 模块脚本拥有独立词法作用域（浏览器 module 语义）：包进 IIFE——全局词法绑定（ctx 等）
+  // 仍可解析，但模块自己的顶层 const 不与经典脚本的全局词法环境冲突。
+  runAsScript(`(() => {\n${prelude}\n${body}\n})()`, 'shim-module')
 }
 
 export function createNodeShimHost(
@@ -105,15 +107,40 @@ export function createNodeShimHost(
     globals.toastr = Object.fromEntries(['info', 'success', 'warning', 'error'].map((level) => [level, () => {}]))
   }
 
+  // jsdom 不实现 requestAnimationFrame；脚本用它合并 MutationObserver 抖动（inject.js:394）
+  if (typeof globals.requestAnimationFrame !== 'function') {
+    globals.requestAnimationFrame = (callback: (time: number) => void) => setTimeout(() => callback(Date.now()), 16) as unknown as number
+    globals.cancelAnimationFrame = (handle: number) => clearTimeout(handle as unknown as NodeJS.Timeout)
+  }
+
+  // jsdom 不实现 iframe.sandbox（DOMTokenList）；远程注入脚本给编辑器 iframe 加 sandbox
+  // 标记（inject.js:2986）。无头环境只需存在性等价：方法不抛、集合为空。
+  const iframeProto = (globals.HTMLIFrameElement as { prototype?: Record<string, unknown> } | undefined)?.prototype
+  if (iframeProto && !('sandbox' in iframeProto)) {
+    Object.defineProperty(iframeProto, 'sandbox', {
+      configurable: true,
+      get() {
+        const tokens = new Set<string>()
+        return {
+          add: (...names: string[]) => { for (const name of names) tokens.add(name) },
+          remove: (...names: string[]) => { for (const name of names) tokens.delete(name) },
+          toggle: (name: string) => (tokens.has(name) ? (tokens.delete(name), false) : (tokens.add(name), true)),
+          contains: (name: string) => tokens.has(name)
+        }
+      }
+    })
+  }
+
   // Meowssiah 引导脚本在酒馆助手 iframe 中运行，injectScript(window.frameElement, ...) 沿
-  // parent 链找 body；无头环境给一个挂到 body 的替身，让注入动作落到宿主文档（脚本元素
-  // 带 src，由内核的远程脚本注入通道负责实际执行，DOM 层注入是幂等的公示行为）。
+  // parent 链向上找 BODY；无头环境给一个挂在 body 上的替身，注入动作落到宿主文档（脚本
+  // 元素带 src，实际执行由内核的远程脚本注入通道负责，DOM 层注入是幂等的公示行为）。
   try {
     const jsdomWindow = globals.window as unknown as Record<string, unknown>
-    if (jsdomWindow && typeof globals.document !== 'undefined') {
+    const body = (globals.document as { body?: unknown } | undefined)?.body
+    if (jsdomWindow && body) {
       Object.defineProperty(jsdomWindow, 'frameElement', {
         configurable: true,
-        value: { parentElement: globals.document }
+        value: { parentElement: body }
       })
     }
   } catch { /* 旧 jsdom 不可写时退化为引导脚本自身容错 */ }

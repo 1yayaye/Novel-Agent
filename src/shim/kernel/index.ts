@@ -209,25 +209,30 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
    * 内核侧页面 fetch 基座（脚本包装之下的原始实现）：
    * - /version → 版本探测（inject.js:3241）；
    * - /api/backends/chat-completions/generate → 接住 JSON 请求体并回以良性空应答；
-   * - 其余目标（如脚本日志上传）→ 404 并落告警。
+   * - 绝对 http(s) URL（远程脚本下载、脚本日志上传等出网请求）→ 透传真实网络；
+   * - 其余相对目标 → 404 并落告警。
    */
-  const createKernelPageFetch = () => async (input: unknown, init?: { body?: unknown }) => {
-    const url = typeof input === 'string' ? input : String((input as { url?: unknown })?.url ?? '')
-    const jsonResponse = (body: string, status = 200) =>
-      new Response(body, { status, headers: { 'content-type': 'application/json' } })
-    if (/\/?version\/?$/.test(url) && !url.includes('/api/')) {
-      return jsonResponse(JSON.stringify({ pkgVersion: stVersion }))
-    }
-    if (url.includes('/api/backends/chat-completions/generate')) {
-      try {
-        lastGenerateBody = JSON.parse(typeof init?.body === 'string' ? init.body : '') as Record<string, unknown>
-      } catch {
-        lastGenerateBody = null
+  const createKernelPageFetch = () => {
+    const networkFetch = globalThis.fetch.bind(globalThis)
+    return async (input: unknown, init?: { body?: unknown }) => {
+      const url = typeof input === 'string' ? input : String((input as { url?: unknown })?.url ?? '')
+      const jsonResponse = (body: string, status = 200) =>
+        new Response(body, { status, headers: { 'content-type': 'application/json' } })
+      if (/^https?:\/\//i.test(url)) return networkFetch(input as Parameters<typeof networkFetch>[0], init as never)
+      if (/\/?version\/?$/.test(url) && !url.includes('/api/')) {
+        return jsonResponse(JSON.stringify({ pkgVersion: stVersion }))
       }
-      return jsonResponse(JSON.stringify({ choices: [{ message: { content: '' }, finish_reason: 'stop' }] }))
+      if (url.includes('/api/backends/chat-completions/generate')) {
+        try {
+          lastGenerateBody = JSON.parse(typeof init?.body === 'string' ? init.body : '') as Record<string, unknown>
+        } catch {
+          lastGenerateBody = null
+        }
+        return jsonResponse(JSON.stringify({ choices: [{ message: { content: '' }, finish_reason: 'stop' }] }))
+      }
+      record('script-warning', `页面 fetch 访问了未仿真的目标，已拒绝: ${url}`)
+      return jsonResponse(JSON.stringify({ error: '兼容层未仿真该请求目标' }), 404)
     }
-    record('script-warning', `页面 fetch 访问了未仿真的目标，已拒绝: ${url}`)
-    return jsonResponse(JSON.stringify({ error: '兼容层未仿真该请求目标' }), 404)
   }
 
   const injectApprovedScripts = async (urls: readonly string[]) => {
