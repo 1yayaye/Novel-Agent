@@ -343,9 +343,11 @@ export function createServiceRouter(deps: ServiceRouterDependencies): ServiceRou
     }
   }
 
-  // 酒馆运行时：tavern.* 通道域 + 改写往返 + 状态桥；缺 promptStore 时无法判定门禁，直接跳过
-  const tavernRuntime = deps.tavernRuntime ?? (promptStore ? createTavernRuntime({ promptStore, emitEvent: emit, diagnostics }) : undefined)
-
+  // 酒馆运行时：tavern.* 通道域 + 改写往返 + 状态桥；缺 promptStore 时无法判定门禁，直接跳过。
+  // 运行时可以由 sidecar 预先创建（网关构造期需要同一个实例作改写协作对象），推送统一经
+  // onPush 订阅转进本路由的事件总线。
+  const tavernRuntime = deps.tavernRuntime ?? (promptStore ? createTavernRuntime({ promptStore, diagnostics }) : undefined)
+  tavernRuntime?.onPush((channel, payload) => emit(channel, payload))
   if (creationRun) {
     creationRun.setCallbacks({
       onDelta: (event) => emit('candidate:delta', event),

@@ -28,6 +28,8 @@ export interface TavernBootstrapState {
   preset: { id: string; name: string } | null
   /** 逐预设确认过的远程脚本 URL 名单（导入侧 collectTavernScripts 枚举）。 */
   remoteScripts: string[]
+  /** 预设自带的酒馆助手引导脚本原文（仅启用的脚本）；注入时 getScriptId 指向各自身份。 */
+  presetScripts: { id: string; name: string; content: string }[]
   chatCompletionSettings: Record<string, unknown> | null
   extensionSettings: Record<string, unknown> | null
 }
@@ -138,6 +140,11 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
   let booted = false
   let currentScriptId: string | null = null
   let disposed = false
+  // 页面全局面引用：exposeGlobals 的 target。脚本在页面全局作用域包装 fetch，
+  // 改写往返据此取「当前」fetch（含脚本包装）执行 wire 级请求。
+  let pageGlobal: Record<string, unknown> | null = null
+  // 最近一次 generate 请求体：页面 fetch 接住（可能被「最终请求处理」改写过的）body 后存放
+  let lastGenerateBody: Record<string, unknown> | null = null
 
   const chatCompletionSettings: Record<string, unknown> = {}
   const extensionSettings: Record<string, unknown> = {
@@ -173,17 +180,64 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
   }
 
   // wire 级改写往返（主挂点，docs/tavern-shim-interface.md §6）：宿主推送待发请求体，
-  // 内核以同一对象引用发出 CHAT_COMPLETION_SETTINGS_READY，监听器改写完成后原对象回传。
+  // 内核先以同一对象引用发出 CHAT_COMPLETION_SETTINGS_READY（事件级改写），再把它作为
+  // generate 请求体走页面 fetch——脚本对 fetch 的包装（日志抓取、「最终请求处理」改写，
+  // inject.js:2477-2550）在这一层生效。内核 fetch 接住改写后的 body 回传宿主；通道失败
+  // 时回传原载荷并落告警（照发语义在内核层立即生效，宿主侧另有 5 秒超时兜底）。
   bridge.onEvent('tavern:rewrite-request', async (raw) => {
     const { requestId, payload: wirePayload } = raw as { requestId: string; payload: Record<string, unknown> }
     if (typeof requestId !== 'string' || !wirePayload) return
     await eventBus.emit(EVENT_TYPES.CHAT_COMPLETION_SETTINGS_READY, wirePayload)
-    await bridge.invoke('tavern.rewrite.respond', { requestId, payload: wirePayload })
+    let responded: Record<string, unknown> = wirePayload
+    const pageFetch = pageGlobal?.fetch
+    if (typeof pageFetch === 'function') {
+      lastGenerateBody = null
+      try {
+        await (pageFetch as (input: string, init?: Record<string, unknown>) => Promise<unknown>)(
+          '/api/backends/chat-completions/generate',
+          { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(wirePayload) }
+        )
+        if (lastGenerateBody) responded = lastGenerateBody
+      } catch (error) {
+        record('script-warning', `页面 fetch 覆写通道失败，请求按原载荷照发: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    await bridge.invoke('tavern.rewrite.respond', { requestId, payload: responded })
   })
 
   // 拉取失败的远程脚本清单：保留到成功注入为止——宿主可推送 tavern:retry-scripts 触发重试，
   // 避免「拉取失败即静默失去预设行为」。
   const failedRemoteScripts = new Set<string>()
+
+/**
+   * 内核侧页面 fetch 基座（脚本包装之下的原始实现）：
+   * - /version → 版本探测（inject.js:3241）；
+   * - /api/backends/chat-completions/generate → 接住 JSON 请求体并回以良性空应答；
+   * - 绝对 http(s) URL（远程脚本下载、脚本日志上传等出网请求）→ 透传真实网络；
+   * - 其余相对目标 → 404 并落告警。
+   */
+  const createKernelPageFetch = () => {
+    const networkFetch = globalThis.fetch.bind(globalThis)
+    return async (input: unknown, init?: { body?: unknown }) => {
+      const url = typeof input === 'string' ? input : String((input as { url?: unknown })?.url ?? '')
+      const jsonResponse = (body: string, status = 200) =>
+        new Response(body, { status, headers: { 'content-type': 'application/json' } })
+      if (/^https?:\/\//i.test(url)) return networkFetch(input as Parameters<typeof networkFetch>[0], init as never)
+      if (/\/?version\/?$/.test(url) && !url.includes('/api/')) {
+        return jsonResponse(JSON.stringify({ pkgVersion: stVersion }))
+      }
+      if (url.includes('/api/backends/chat-completions/generate')) {
+        try {
+          lastGenerateBody = JSON.parse(typeof init?.body === 'string' ? init.body : '') as Record<string, unknown>
+        } catch {
+          lastGenerateBody = null
+        }
+        return jsonResponse(JSON.stringify({ choices: [{ message: { content: '' }, finish_reason: 'stop' }] }))
+      }
+      record('script-warning', `页面 fetch 访问了未仿真的目标，已拒绝: ${url}`)
+      return jsonResponse(JSON.stringify({ error: '兼容层未仿真该请求目标' }), 404)
+    }
+  }
 
   const injectApprovedScripts = async (urls: readonly string[]) => {
     for (const [index, url] of urls.entries()) {
@@ -199,6 +253,22 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
       }
       options.scriptHost.injectInlineScript(`remote-script-${index}`, response.text)
       failedRemoteScripts.delete(url)
+    }
+  }
+
+  /**
+   * 注入预设引导脚本。currentScriptId 保持指向最近注入的引导脚本——与酒馆助手把脚本
+   * 放进各自 iframe、getScriptId 在 iframe 生命周期内恒定的语义一致（引导脚本常在
+   * jQuery ready 等异步回调里才取自身身份登记 regexBinding_scriptId）。
+   */
+  const injectPresetScripts = async (scripts: readonly { id: string; name: string; content: string }[]) => {
+    for (const script of scripts) {
+      if (!options.scriptHost) {
+        record('script-warning', `缺少脚本注入宿主，跳过预设引导脚本: ${script.name}`)
+        continue
+      }
+      currentScriptId = script.id
+      options.scriptHost.injectInlineScript(`preset-script-${script.id}`, script.content)
     }
   }
 
@@ -241,6 +311,8 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
       ) as Record<string, unknown>)
       kernel.internalModules = createInternalModules({ chatCompletionSettings, record, stVersion })
       context.streamingProcessor = kernel.internalModules.streamingProcessor
+      // 时序与酒馆一致：预设引导脚本先执行（登记正则绑定），远程注入脚本随后注入
+      await injectPresetScripts(state.presetScripts ?? [])
       await injectApprovedScripts(state.remoteScripts ?? [])
       await reportDiagnostics()
       await eventBus.emit(EVENT_TYPES.APP_READY)
@@ -252,11 +324,16 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
     },
 
     exposeGlobals(target) {
-      target.SillyTavern = { getContext: () => kernel.getContext() }
+      pageGlobal = target
+      // SillyTavern 全局面除 getContext 外还暴露 extensionSettings：Meowssiah 类引导脚本
+      // 直接写 SillyTavern.extensionSettings.regexBinding_scriptId（酒馆助手脚本域同形状）
+      target.SillyTavern = { getContext: () => kernel.getContext(), extensionSettings }
       target.getScriptId = () => currentScriptId
       target.TavernHelper = { getScriptId: () => currentScriptId, ...createTavernHelperStub(record) }
       if (options.$ !== undefined) target.$ = options.$
       target.versionNumber = parseVersionNumber(stVersion)
+      // 页面 fetch 基座：脚本（远程注入脚本）在启动后包装 globalThis.fetch
+      target.fetch = createKernelPageFetch()
     },
 
     diagnostics: () => diagnostics.slice(),

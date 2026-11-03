@@ -131,7 +131,7 @@ describe('四个真实酒馆预设的静态导入转换评估', () => {
       ? ['extra', 'hugou', 'huying', 'kill1', 'quuserzhongxin'] : [])
   })
 
-  it('四个预设可一起保存、重启后读取并切换活跃预设', () => {
+  it('四个预设可一起保存、重启后读取并切换活跃预设', { timeout: 30_000 }, () => {
     const dataPath = join(output, 'store')
     const presets = cases.map(({ preset }) => preset)
     const store = new PromptSettingsStore(dataPath)

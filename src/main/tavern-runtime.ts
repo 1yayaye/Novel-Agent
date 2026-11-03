@@ -20,8 +20,8 @@ import type { TavernBootstrapState } from '../shim/kernel/index.js'
 
 export interface TavernRuntimeDeps {
   promptStore: PromptSettingsStore
-  /** 推送状态桥事件（tavern:gate / tavern:rewrite-request），由 service-router 提供。 */
-  emitEvent: (channel: string, payload: unknown) => void
+  /** 直接推送出口；未提供时推送只进 onPush 订阅者（service-router 订阅转事件总线）。 */
+  emitEvent?: (channel: string, payload: unknown) => void
   /** 改写往返超时（既定决策 5 秒照发 + 告警）；测试可注入更短值。 */
   timeoutMs?: number
   /** 远程脚本文本下载器；缺省用全局 fetch。 */
@@ -44,8 +44,10 @@ export interface TavernRuntime {
   /** 把 tavern.* 通道注册到 service-router 的方法表。 */
   registerChannels(register: ChannelRegistrar): void
   channels(): string[]
-  /** 直通路径的 wire 级挂点入口（model-gateway 在后续票据接入）。 */
+  /** 直通路径的 wire 级挂点入口；也是 model-gateway 构造期注入的改写协作对象。 */
   rewriteWirePayload(payload: unknown): Promise<{ payload: unknown; warnings: string[] }>
+  /** 状态桥推送订阅（tavern:gate / tavern:rewrite-request）；返回退订函数。 */
+  onPush(listener: (channel: string, payload: unknown) => void): () => void
   /** 门禁重算后推送（预设保存/激活切换由 router 钩子触发）。 */
   onGateChanged(): void
   /** 会话开启：重算门禁并推送（兼容层随之重建）。 */
@@ -68,7 +70,17 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
   const timeoutMs = deps.timeoutMs ?? DEFAULT_REWRITE_TIMEOUT_MS
   const fetchRemoteScript = deps.fetchRemoteScript ?? (async (url) => (await fetch(url)).text())
   const pendingRewrites = new Map<string, { resolve: (result: { payload: unknown; warnings: string[] }) => void; timer: NodeJS.Timeout }>()
+  const pushListeners = new Set<(channel: string, payload: unknown) => void>()
   let shimReport: unknown[] = []
+
+  const push = (channel: string, payload: unknown) => {
+    deps.emitEvent?.(channel, payload)
+    for (const listener of pushListeners) {
+      try {
+        listener(channel, payload)
+      } catch { /* 订阅者异常不阻断推送 */ }
+    }
+  }
 
   const buildGateDecision = (): { allowed: boolean; reason?: string } => {
     const store = deps.promptStore.get().store
@@ -106,25 +118,28 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
     preset_settings_openai: preset.name,
     custom_prompt_post_processing: 'none',
     chat_completion_source: '',
-    extensions: { regex_scripts: [] }
+    // 预设级正则原文：兼容层里的脚本（SPreset 正则绑定）按酒馆语义读写这一数组
+    extensions: { regex_scripts: preset.regexScripts ?? [] }
   })
 
   const buildBootstrapState = (): TavernBootstrapState => {
     const store = deps.promptStore.get().store
     const preset = store.presets.find((item) => item.id === store.activePresetId) ?? null
     if (!preset) {
-      return { executionAllowed: false, reason: '无激活预设', preset: null, remoteScripts: [], chatCompletionSettings: null, extensionSettings: null }
+      return { executionAllowed: false, reason: '无激活预设', preset: null, remoteScripts: [], presetScripts: [], chatCompletionSettings: null, extensionSettings: null }
     }
     const gate = buildGateDecision()
     if (!gate.allowed) {
-      return { executionAllowed: false, reason: gate.reason, preset: { id: preset.id, name: preset.name }, remoteScripts: [], chatCompletionSettings: null, extensionSettings: null }
+      return { executionAllowed: false, reason: gate.reason, preset: { id: preset.id, name: preset.name }, remoteScripts: [], presetScripts: [], chatCompletionSettings: null, extensionSettings: null }
     }
     return {
       executionAllowed: true,
       preset: { id: preset.id, name: preset.name },
       remoteScripts: preset.remoteScripts?.map((entry) => entry.url) ?? [],
+      // 直通路径运行时资产：启用的引导脚本原文（兼容层按序执行，getScriptId 指向各自身份）
+      presetScripts: preset.tavernScripts ?? [],
       chatCompletionSettings: buildChatCompletionSettings(preset),
-      // §2 正则族骨架：全局正则与锁定 id 待直通路径接入原始预设数据后填充
+      // §2 正则族骨架：全局正则列表由脚本自身维护，锁定 id 由引导脚本登记
       extensionSettings: { regex: [], regexBinding_scriptId: '', preset_allowed_regex: { openai: [] } }
     }
   }
@@ -161,7 +176,7 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
     },
     // 重试路径：日志面板发起，向兼容层页推送 tavern:retry-scripts；内核只重拉失败脚本
     'tavern.script.retry': () => {
-      deps.emitEvent('tavern:retry-scripts', {})
+      push('tavern:retry-scripts', {})
       return { ok: true }
     }
   }
@@ -183,6 +198,11 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
 
     channels: () => [...TAVERN_CHANNELS],
 
+    onPush(listener) {
+      pushListeners.add(listener)
+      return () => { pushListeners.delete(listener) }
+    },
+
     async rewriteWirePayload(payload) {
       const preset = getActiveConfirmedPreset()
       if (!preset) return { payload, warnings: [] }
@@ -196,7 +216,7 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
           resolve({ payload: SETTLED_PAYLOAD, warnings: [warning] })
         }, timeoutMs)
         pendingRewrites.set(requestId, { resolve, timer })
-        deps.emitEvent('tavern:rewrite-request', { requestId, payload })
+        push('tavern:rewrite-request', { requestId, payload })
       })
       // 照发语义：超时/销毁/会话关闭时返回原载荷，由调用方决定后续（网关照常出网）。
       return result.payload === SETTLED_PAYLOAD ? { payload, warnings: result.warnings } : result
@@ -204,7 +224,7 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
 
     onGateChanged() {
       const gate = buildGateDecision()
-      deps.emitEvent('tavern:gate', gate.allowed ? { allowed: true } : { allowed: false, reason: gate.reason })
+      push('tavern:gate', gate.allowed ? { allowed: true } : { allowed: false, reason: gate.reason })
     },
 
     onSessionOpened() {
@@ -213,7 +233,7 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
 
     onSessionClosed() {
       settlePending(['兼容层会话已关闭，请求已照发'])
-      deps.emitEvent('tavern:gate', { allowed: false, reason: 'session-closed' })
+      push('tavern:gate', { allowed: false, reason: 'session-closed' })
     },
 
     lastShimReport: () => shimReport.slice(),

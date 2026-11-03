@@ -297,6 +297,8 @@ export const ModelLogEntrySchema = z.object({
   attempt: z.number(),
   transport: z.enum(['stream', 'non_stream']),
   requestPayload: z.unknown(),
+  // 直通路径改写往返的告警（如脚本超时照发）；旧条目无此字段
+  warnings: z.array(z.string()).optional(),
   response: ModelLogResponseSchema.nullable()
 })
 export type ModelLogEntry = z.infer<typeof ModelLogEntrySchema>

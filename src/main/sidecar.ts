@@ -16,6 +16,7 @@ import {
   type ServiceRouter,
   type ServiceRouterDependencies
 } from './service-router.js'
+import { createTavernRuntime } from './tavern-runtime.js'
 
 export interface SidecarOptions {
   input?: NodeJS.ReadableStream
@@ -36,7 +37,10 @@ export function createDefaultSidecarDeps(customDataPath?: string): ServiceRouter
   const store = new ProjectStore(dataPath)
   const connectionStore = new ConnectionStore(dataPath)
   const diagnostics = new DiagnosticsService(dataPath)
-  const modelGateway = new ModelGateway(connectionStore, diagnostics)
+  // 酒馆运行时先于网关创建：网关构造期注入同一实例作改写协作对象（直通路径 wire 级挂点）；
+  // 推送出口由 service-router 经 onPush 订阅接走；兼容层诊断经 T6 通道落盘。
+  const tavernRuntime = createTavernRuntime({ promptStore, diagnostics })
+  const modelGateway = new ModelGateway(connectionStore, diagnostics, tavernRuntime)
   const searchIndexInstance = new SearchIndex(store, modelGateway, connectionStore)
   const contextAssembler = new ContextAssembler(store, promptStore, searchIndexInstance, connectionStore, modelGateway)
   const candidateService = new CandidateService(store, searchIndexInstance)
@@ -54,7 +58,8 @@ export function createDefaultSidecarDeps(customDataPath?: string): ServiceRouter
     creationRunner,
     candidateService,
     chatService,
-    searchIndexInstance
+    searchIndexInstance,
+    tavernRuntime
   }
 }
 
