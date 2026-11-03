@@ -40,19 +40,35 @@ export type ChannelRegistrar = (
   action: (value: unknown) => unknown
 ) => void
 
+/**
+ * 兼容层楼层（ctx.chat 元素子集，docs/tavern-shim-interface.md §1：mes/is_user/is_system/swipe_id）。
+ * sidecar 持有楼层列表这一事实来源：网关响应完成时追加，脚本改写经 tavern.messages.write 回写。
+ */
+export interface TavernChatFloor {
+  mes: string
+  is_user: boolean
+  is_system: boolean
+  swipe_id: number
+}
+
 export interface TavernRuntime {
   /** 把 tavern.* 通道注册到 service-router 的方法表。 */
   registerChannels(register: ChannelRegistrar): void
   channels(): string[]
   /** 直通路径的 wire 级挂点入口；也是 model-gateway 构造期注入的改写协作对象。 */
   rewriteWirePayload(payload: unknown): Promise<{ payload: unknown; warnings: string[] }>
-  /** 状态桥推送订阅（tavern:gate / tavern:rewrite-request）；返回退订函数。 */
+  /**
+   * 网关响应完成通知（MESSAGE_RECEIVED 闭环入口）：会话开启时追加助手楼层并推送
+   * tavern:message-received，由兼容层页发 MESSAGE_RECEIVED 事件并回写脚本改写。
+   */
+  notifyMessageReceived(payload: { text: string }): void
+  /** 状态桥推送订阅（tavern:gate / tavern:rewrite-request / tavern:message-received）；返回退订函数。 */
   onPush(listener: (channel: string, payload: unknown) => void): () => void
   /** 门禁重算后推送（预设保存/激活切换由 router 钩子触发）。 */
   onGateChanged(): void
   /** 会话开启：重算门禁并推送（兼容层随之重建）。 */
   onSessionOpened(): void
-  /** 会话关闭：推送销毁信号。 */
+  /** 会话关闭：推送销毁信号；楼层随会话作废，变量桶保留（跨楼层/跨会话存活）。 */
   onSessionClosed(): void
   /** 兼容层页上报的最近一次诊断（unimplemented API、脚本告警等）。 */
   lastShimReport(): unknown[]
@@ -64,7 +80,11 @@ const MAX_REMOTE_SCRIPT_BYTES = 2 * 1024 * 1024
 /** 超时/销毁/会话关闭时替答的哨兵载荷；真实请求体不可能等于它。 */
 const SETTLED_PAYLOAD = Symbol('tavern-rewrite-settled')
 
-export const TAVERN_CHANNELS = ['tavern.state.get', 'tavern.script.fetch', 'tavern.rewrite.respond', 'tavern.shim.report', 'tavern.script.retry'] as const
+export const TAVERN_CHANNELS = ['tavern.state.get', 'tavern.script.fetch', 'tavern.rewrite.respond', 'tavern.shim.report', 'tavern.script.retry', 'tavern.vars.write', 'tavern.messages.write'] as const
+
+/** 变量桶键：与内核 TavernHelper 语义一致——type:'script' 按脚本分桶，其余进 global。 */
+const variableBucketKey = (input: { type?: unknown; script_id?: unknown }): string =>
+  input.type === 'script' ? `script:${String(input.script_id ?? '')}` : 'global'
 
 export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
   const timeoutMs = deps.timeoutMs ?? DEFAULT_REWRITE_TIMEOUT_MS
@@ -72,6 +92,28 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
   const pendingRewrites = new Map<string, { resolve: (result: { payload: unknown; warnings: string[] }) => void; timer: NodeJS.Timeout }>()
   const pushListeners = new Set<(channel: string, payload: unknown) => void>()
   let shimReport: unknown[] = []
+
+  // 变量与消息状态桥（票据 T5）：sidecar 是事实来源，跨楼层/跨会话存活。
+  // 内核持同步镜像，写操作经 tavern.vars.write / tavern.messages.write 回写到这里，
+  // boot 时随 tavern.state.get 的 chatState 注水回去。
+  const variableBuckets = new Map<string, Record<string, unknown>>()
+  let floors: TavernChatFloor[] = []
+  let sessionOpen = false
+
+  const bucketOf = (input: { type?: unknown; script_id?: unknown }): Record<string, unknown> => {
+    const key = variableBucketKey(input)
+    let bucket = variableBuckets.get(key)
+    if (!bucket) {
+      bucket = {}
+      variableBuckets.set(key, bucket)
+    }
+    return bucket
+  }
+
+  const chatState = () => ({
+    variables: Object.fromEntries(variableBuckets),
+    messages: floors.map((floor) => ({ ...floor }))
+  })
 
   const push = (channel: string, payload: unknown) => {
     deps.emitEvent?.(channel, payload)
@@ -140,7 +182,9 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
       presetScripts: preset.tavernScripts ?? [],
       chatCompletionSettings: buildChatCompletionSettings(preset),
       // §2 正则族骨架：全局正则列表由脚本自身维护，锁定 id 由引导脚本登记
-      extensionSettings: { regex: [], regexBinding_scriptId: '', preset_allowed_regex: { openai: [] } }
+      extensionSettings: { regex: [], regexBinding_scriptId: '', preset_allowed_regex: { openai: [] } },
+      // 变量与消息状态注水：sidecar 侧持久化的变量桶与楼层镜像随引导状态回放
+      chatState: chatState()
     }
   }
 
@@ -177,6 +221,38 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
     // 重试路径：日志面板发起，向兼容层页推送 tavern:retry-scripts；内核只重拉失败脚本
     'tavern.script.retry': () => {
       push('tavern:retry-scripts', {})
+      return { ok: true }
+    },
+    // 变量写穿透：内核 TavernHelper 变量函数的 sidecar 落点（replace 清桶后整体赋值）
+    'tavern.vars.write': (input) => {
+      const write = (input ?? {}) as { op?: unknown; type?: unknown; script_id?: unknown; variables?: unknown; name?: unknown }
+      const bucket = bucketOf(write)
+      if (write.op === 'insertOrAssign') {
+        Object.assign(bucket, (write.variables ?? {}) as Record<string, unknown>)
+      } else if (write.op === 'replace') {
+        for (const key of Object.keys(bucket)) delete bucket[key]
+        Object.assign(bucket, (write.variables ?? {}) as Record<string, unknown>)
+      } else if (write.op === 'delete' && typeof write.name === 'string') {
+        delete bucket[write.name]
+      }
+      return { ok: true }
+    },
+    // 楼层写穿透：脚本改写（MESSAGE_RECEIVED 非流式预处理）与消息函数子集的 sidecar 落点
+    'tavern.messages.write': (input) => {
+      const write = (input ?? {}) as { op?: unknown; message_id?: unknown; message?: unknown }
+      if (write.op === 'set' && Number.isInteger(write.message_id) && (write.message ?? null) !== null) {
+        const index = write.message_id as number
+        const current = floors[index]
+        const patch = write.message as Partial<TavernChatFloor>
+        floors[index] = current
+          ? { ...current, ...patch, mes: typeof patch.mes === 'string' ? patch.mes : current.mes }
+          : { mes: typeof patch.mes === 'string' ? patch.mes : '', is_user: patch.is_user === true, is_system: patch.is_system === true, swipe_id: Number(patch.swipe_id) || 0 }
+      } else if (write.op === 'create' && (write.message ?? null) !== null) {
+        const patch = write.message as Partial<TavernChatFloor>
+        floors.push({ mes: typeof patch.mes === 'string' ? patch.mes : '', is_user: patch.is_user === true, is_system: patch.is_system === true, swipe_id: Number(patch.swipe_id) || 0 })
+      } else if (write.op === 'delete' && Number.isInteger(write.message_id)) {
+        floors.splice(write.message_id as number, 1)
+      }
       return { ok: true }
     }
   }
@@ -228,12 +304,25 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
     },
 
     onSessionOpened() {
+      sessionOpen = true
       this.onGateChanged()
     },
 
     onSessionClosed() {
+      sessionOpen = false
+      floors = []
       settlePending(['兼容层会话已关闭，请求已照发'])
       push('tavern:gate', { allowed: false, reason: 'session-closed' })
+    },
+
+    // MESSAGE_RECEIVED 闭环入口：网关在响应完成后调用。仅会话开启（兼容层页在线）时
+    // 追加助手楼层并推送；类型取 ST 生成主路径的 'normal'（st-script.js:3740 的 this.type）。
+    notifyMessageReceived({ text }) {
+      if (!sessionOpen || typeof text !== 'string') return
+      const messageId = floors.length
+      const floor: TavernChatFloor = { mes: text, is_user: false, is_system: false, swipe_id: 0 }
+      floors.push(floor)
+      push('tavern:message-received', { messageId, type: 'normal', message: { ...floor } })
     },
 
     lastShimReport: () => shimReport.slice(),

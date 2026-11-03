@@ -5,6 +5,7 @@ import {
   type NovelPromptPreset,
   type PresetBlock,
   type PresetRemoteScript,
+  type PresetSampling,
   type PresetTavernScript,
   type PresetToolCalling
 } from '../shared/prompt-settings.js'
@@ -469,6 +470,30 @@ export function collectTavernScripts(parsed: unknown): TavernScriptInventory {
 }
 
 /**
+ * 提取 ST 预设设置键里的采样参数（票据 T5 采样参数直通）。
+ * 字段名取自 ST 1.18.0 openai.js 设置表：temp_openai → wire temperature、
+ * top_p_openai → wire top_p、openai_max_tokens → wire max_tokens；reasoning_effort
+ * 取值面为 reasoning_effort_types（auto/low/medium/high/min/max）。类型不符或越界的
+ * 键静默丢弃；全部无效时不产生 sampling。
+ */
+export function extractTavernSampling(parsed: unknown): PresetSampling | undefined {
+  const source = (parsed ?? {}) as Record<string, unknown>
+  const sampling: PresetSampling = {}
+  // 数值键要求原始字段本身就是 number：Number(null) === 0 之类的强转会把无效值伪装成合法采样
+  const temperature = source.temp_openai
+  if (typeof temperature === 'number' && Number.isFinite(temperature) && temperature >= 0 && temperature <= 4) sampling.temperature = temperature
+  const topP = source.top_p_openai
+  if (typeof topP === 'number' && Number.isFinite(topP) && topP >= 0 && topP <= 1) sampling.top_p = topP
+  const maxTokens = source.openai_max_tokens
+  if (typeof maxTokens === 'number' && Number.isInteger(maxTokens) && maxTokens > 0) sampling.max_tokens = maxTokens
+  const reasoningEffort = source.reasoning_effort
+  if (typeof reasoningEffort === 'string' && ['auto', 'low', 'medium', 'high', 'min', 'max'].includes(reasoningEffort)) {
+    sampling.reasoning_effort = reasoningEffort as PresetSampling['reasoning_effort']
+  }
+  return Object.keys(sampling).length > 0 ? sampling : undefined
+}
+
+/**
  * 解析 SillyTavern Preset JSON 或导出的 NovelPromptPreset
  */
 export function parseTavernPreset(jsonContent: string, fallbackName?: string): NovelPromptPreset {
@@ -589,6 +614,7 @@ export function parseTavernPreset(jsonContent: string, fallbackName?: string): N
   })
 
   const detectedToolCalling = detectPresetToolCalling(parsed, presetName, jsonContent, registerParts)
+  const sampling = extractTavernSampling(parsed)
 
   // 携带脚本的预设进入脚本执行门禁：公示远程清单并默认未确认（拒绝执行）；
   // 无脚本预设不带门禁字段，行为完全不变。
@@ -606,6 +632,7 @@ export function parseTavernPreset(jsonContent: string, fallbackName?: string): N
     toolCalling: detectedToolCalling,
     ...(scripts.hasScripts ? { remoteScripts: scripts.remoteScripts, scriptExecution: { confirmed: false }, tavernScripts: scripts.tavernScripts } : {}),
     ...(presetRegexScripts?.length ? { regexScripts: presetRegexScripts } : {}),
+    ...(sampling ? { sampling } : {}),
     createdAt: Date.now(),
     updatedAt: Date.now()
   }

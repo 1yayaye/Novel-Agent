@@ -61,12 +61,39 @@ export function createTavernHelperVariablesStore(): {
 }
 
 /**
- * 酒馆助手函数面：脚本变量四函数为最小真实实现（正则绑定依赖），消息函数与
- * 斜杠命令仍为未实现桩（票据 T3 既定决策：抛错并落诊断）。getScriptId 是真实实现，
- * 由内核按当前脚本 id 提供，不在此列。
+ * 酒馆助手函数面（票据 T5）：变量与消息函数子集为真实实现——内核持同步镜像
+ * （酒馆助手语义是同步调用，inject.js:6248 立即读回），每次写操作经 deps 回调
+ * 写穿透到 sidecar（tavern.vars.write / tavern.messages.write）持久化，boot 时随
+ * 引导状态注水。triggerSlash 仍为未实现桩（票据 T3 既定决策：抛错并落诊断）。
+ * getScriptId 是真实实现，由内核按当前脚本 id 提供，不在此列。
  */
-export function createTavernHelperStub(record: DiagnosticRecorder): Record<string, (...args: unknown[]) => unknown> {
-  const variables = createTavernHelperVariablesStore()
+export interface TavernHelperStubDeps {
+  variables: ReturnType<typeof createTavernHelperVariablesStore>
+  /** ctx.chat 的同一数组引用：消息函数子集在它之上就地读写（脚本可直接改写 chat[i]）。 */
+  chat: Record<string, unknown>[]
+  writeVariables: (payload: Record<string, unknown>) => void
+  writeMessages: (payload: Record<string, unknown>) => void
+}
+
+/** 楼层字段子集（docs/tavern-shim-interface.md §1 chat 元素形状）。 */
+type ChatFloor = { mes: string; is_user: boolean; is_system: boolean; swipe_id: number }
+
+const asFloor = (raw: Record<string, unknown>): ChatFloor => ({
+  mes: String(raw.mes ?? ''),
+  is_user: raw.is_user === true,
+  is_system: raw.is_system === true,
+  swipe_id: Number(raw.swipe_id) || 0
+})
+
+export function createTavernHelperStub(record: DiagnosticRecorder, deps: TavernHelperStubDeps): Record<string, (...args: unknown[]) => unknown> {
+  const { variables, chat, writeVariables, writeMessages } = deps
+  const syncVariableWrite = (payload: Record<string, unknown>) => {
+    try {
+      writeVariables(payload)
+    } catch (error) {
+      record('script-warning', `变量状态写穿透失败: ${String(error)}`)
+    }
+  }
   return {
     getVariables: (input?: unknown) => {
       try {
@@ -76,15 +103,51 @@ export function createTavernHelperStub(record: DiagnosticRecorder): Record<strin
         throw error
       }
     },
-    replaceVariables: (input?: unknown) => variables.replaceVariables(input as { variables?: Record<string, unknown> }),
-    insertOrAssignVariables: (input?: unknown) => variables.insertOrAssignVariables(input as { variables?: Record<string, unknown> }),
-    deleteVariable: (input?: unknown) => variables.deleteVariable(input as { name?: string }),
-    ...Object.fromEntries([
-      'getChatMessages',
-      'setChatMessages',
-      'createChatMessages',
-      'deleteChatMessages',
-      'triggerSlash'
-    ].map((name) => [name, unimplemented(`TavernHelper.${name}`, record)]))
+    replaceVariables: (input?: unknown) => {
+      const inputRecord = (input ?? {}) as { variables?: Record<string, unknown>; type?: string; script_id?: string }
+      variables.replaceVariables(inputRecord)
+      syncVariableWrite({ op: 'replace', type: inputRecord.type, script_id: inputRecord.script_id, variables: inputRecord.variables ?? {} })
+    },
+    insertOrAssignVariables: (input?: unknown) => {
+      const inputRecord = (input ?? {}) as { variables?: Record<string, unknown>; type?: string; script_id?: string }
+      variables.insertOrAssignVariables(inputRecord)
+      syncVariableWrite({ op: 'insertOrAssign', type: inputRecord.type, script_id: inputRecord.script_id, variables: inputRecord.variables ?? {} })
+    },
+    deleteVariable: (input?: unknown) => {
+      const inputRecord = (input ?? {}) as { name?: string; type?: string; script_id?: string }
+      variables.deleteVariable(inputRecord)
+      syncVariableWrite({ op: 'delete', type: inputRecord.type, script_id: inputRecord.script_id, name: inputRecord.name })
+    },
+    getChatMessages: () => chat.map((floor, message_id) => ({ ...floor, message_id })),
+    setChatMessages: (input?: unknown) => {
+      const { message_id, message } = (input ?? {}) as { message_id?: unknown; message?: Record<string, unknown> }
+      if (!Number.isInteger(message_id) || !message || typeof message !== 'object') {
+        record('unimplemented-api', 'TavernHelper.setChatMessages 需要 { message_id, message }')
+        throw new Error('TavernHelper.setChatMessages 需要 { message_id, message }')
+      }
+      const index = message_id as number
+      const floor = chat[index] as Record<string, unknown> | undefined
+      if (!floor) throw new Error(`TavernHelper.setChatMessages：楼层不存在: ${index}`)
+      Object.assign(floor, message)
+      writeMessages({ op: 'set', message_id: index, message: { ...floor } })
+    },
+    createChatMessages: (input?: unknown) => {
+      const { messages } = (input ?? {}) as { messages?: Record<string, unknown> | Record<string, unknown>[] }
+      const list = (Array.isArray(messages) ? messages : messages ? [messages] : []).map(asFloor)
+      for (const floor of list) {
+        chat.push({ ...floor })
+        writeMessages({ op: 'create', message: { ...floor } })
+      }
+    },
+    deleteChatMessages: (input?: unknown) => {
+      const { message_id } = (input ?? {}) as { message_id?: unknown }
+      if (!Number.isInteger(message_id)) {
+        record('unimplemented-api', 'TavernHelper.deleteChatMessages 需要 { message_id }')
+        throw new Error('TavernHelper.deleteChatMessages 需要 { message_id }')
+      }
+      chat.splice(message_id as number, 1)
+      writeMessages({ op: 'delete', message_id })
+    },
+    triggerSlash: unimplemented('TavernHelper.triggerSlash', record)
   }
 }

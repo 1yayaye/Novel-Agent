@@ -145,6 +145,66 @@ describe('酒馆运行时：tavern.* 通道域', () => {
   })
 })
 
+describe('酒馆运行时：变量与消息状态桥（票据 T5，sidecar 侧持久化）', () => {
+  it('tavern.vars.write 三种操作按酒馆助手语义落到对应变量桶，并随 tavern.state.get 注水回内核', async () => {
+    const harness = createRuntimeHarness({ storeData: scriptPresetData() })
+    const scriptId = 'helper-script-1'
+    await harness.call('tavern.vars.write', { op: 'insertOrAssign', type: 'script', script_id: scriptId, variables: { 'locked-regexes': [1, 2] } })
+    await harness.call('tavern.vars.write', { op: 'insertOrAssign', variables: { 全局计数: 3 } })
+    await harness.call('tavern.vars.write', { op: 'replace', variables: { 全局计数: 9 } })
+    await harness.call('tavern.vars.write', { op: 'delete', variables: undefined, name: '不存在' })
+
+    const state = await harness.call('tavern.state.get') as { chatState?: { variables: Record<string, Record<string, unknown>> } }
+    const variables = state.chatState?.variables ?? {}
+    expect(variables[`script:${scriptId}`]).toEqual({ 'locked-regexes': [1, 2] })
+    expect(variables.global).toEqual({ 全局计数: 9 })
+    harness.cleanup()
+  })
+
+  it('变量状态跨会话存活：onSessionClosed 清楼层但保留变量桶', async () => {
+    const harness = createRuntimeHarness({ storeData: scriptPresetData() })
+    await harness.call('tavern.vars.write', { op: 'insertOrAssign', variables: { 存活: true } })
+    harness.runtime.onSessionClosed()
+    harness.runtime.onSessionOpened()
+    const state = await harness.call('tavern.state.get') as { chatState?: { variables: Record<string, Record<string, unknown>> } }
+    expect(state.chatState?.variables.global).toEqual({ 存活: true })
+    harness.cleanup()
+  })
+
+  it('会话开启后 notifyMessageReceived 追加楼层并推送 tavern:message-received；会话未开启不产生楼层', async () => {
+    const harness = createRuntimeHarness({ storeData: scriptPresetData() })
+    harness.runtime.notifyMessageReceived({ text: '会话未开启，不应成楼层' })
+    expect(harness.events.some((event) => event.channel === 'tavern:message-received')).toBe(false)
+
+    harness.runtime.onSessionOpened()
+    harness.runtime.notifyMessageReceived({ text: '第一层' })
+    harness.runtime.notifyMessageReceived({ text: '第二层' })
+    const pushes = harness.events.filter((event) => event.channel === 'tavern:message-received')
+    expect(pushes).toHaveLength(2)
+    expect(pushes[0].payload).toEqual({
+      messageId: 0,
+      type: 'normal',
+      message: { mes: '第一层', is_user: false, is_system: false, swipe_id: 0 }
+    })
+    expect((pushes[1].payload as { messageId: number }).messageId).toBe(1)
+
+    const state = await harness.call('tavern.state.get') as { chatState?: { messages: unknown[] } }
+    expect(state.chatState?.messages).toHaveLength(2)
+    harness.cleanup()
+  })
+
+  it('tavern.messages.write 回写楼层：脚本改写的 mes 持久化到 sidecar 楼层', async () => {
+    const harness = createRuntimeHarness({ storeData: scriptPresetData() })
+    harness.runtime.onSessionOpened()
+    harness.runtime.notifyMessageReceived({ text: '原文' })
+    await harness.call('tavern.messages.write', { op: 'set', message_id: 0, message: { mes: '脚本改写后' } })
+
+    const state = await harness.call('tavern.state.get') as { chatState?: { messages: Array<{ mes: string }> } }
+    expect(state.chatState?.messages[0].mes).toBe('脚本改写后')
+    harness.cleanup()
+  })
+})
+
 describe('酒馆运行时：改写往返协议', () => {
   it('门禁拒绝时原样照发，不产生挂点推送', async () => {
     const harness = createRuntimeHarness()

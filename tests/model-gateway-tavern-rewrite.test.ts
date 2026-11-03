@@ -25,7 +25,11 @@ function listen(server: Server): Promise<string> {
   })
 }
 
-function createHarness(rewriter: Rewriter, handler?: (reqBody: Record<string, unknown>, res: import('node:http').ServerResponse) => void) {
+function createHarness(
+  rewriter: Rewriter,
+  handler?: (reqBody: Record<string, unknown>, res: import('node:http').ServerResponse) => void,
+  onMessageReceived?: (notification: { text: string }) => void
+) {
   const requests: Record<string, unknown>[] = []
   const server = createServer((req, res) => {
     let raw = ''
@@ -44,7 +48,12 @@ function createHarness(rewriter: Rewriter, handler?: (reqBody: Record<string, un
   const store = new ConnectionStore(tempDir)
   const diagnostics = new DiagnosticsService(tempDir)
   // 协作对象按生产形状注入：TavernRuntime.rewriteWirePayload 的结构签名（构造期注入）
-  const gateway = new ModelGateway(store, diagnostics, { rewriteWirePayload: rewriter })
+  const collaborator: {
+    rewriteWirePayload: Rewriter
+    notifyMessageReceived?: (notification: { text: string }) => void
+  } = { rewriteWirePayload: rewriter }
+  if (onMessageReceived) collaborator.notifyMessageReceived = onMessageReceived
+  const gateway = new ModelGateway(store, diagnostics, collaborator)
   return {
     requests,
     diagnostics,
@@ -126,6 +135,68 @@ describe('ModelGateway × 兼容层改写协作对象', () => {
       expect(eventsLog).toContain('兼容层脚本改写超时')
     } finally {
       h.cleanup()
+    }
+  })
+})
+
+describe('ModelGateway × MESSAGE_RECEIVED 闭环通知（票据 T5）', () => {
+  it('非流式响应完成后通知协作对象，携带完整回复文本', async () => {
+    const received: { text: string }[] = []
+    const h = createHarness(async (payload) => ({ payload, warnings: [] }), undefined, (notification) => { received.push(notification) })
+    const serverUrl = await listen(h.server)
+    const connection = await h.connect(serverUrl)
+    try {
+      await h.gateway.chatCompletion({ connectionId: connection.id, messages: [{ role: 'user', content: '写一段' }] })
+      expect(received).toEqual([{ text: 'ok' }])
+    } finally {
+      h.cleanup()
+    }
+  })
+
+  it('流式正常完成后同样通知；响应异常时不通知', async () => {
+    const received: { text: string }[] = []
+    const h = createHarness(
+      async (payload) => ({ payload, warnings: [] }),
+      (_body, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        res.write('data: {"choices":[{"delta":{"content":"流式"}}]}\n\n')
+        res.write('data: {"choices":[{"delta":{"content":"正文"}}]}\n\n')
+        res.write('data: [DONE]\n\n')
+        res.end()
+      },
+      (notification) => { received.push(notification) }
+    )
+    const serverUrl = await listen(h.server)
+    const connection = await h.connect(serverUrl)
+    try {
+      for await (const _chunk of h.gateway.chatCompletionStream({
+        connectionId: connection.id,
+        messages: [{ role: 'user', content: '写一段' }]
+      })) {
+        void _chunk
+      }
+      expect(received).toEqual([{ text: '流式正文' }])
+    } finally {
+      h.cleanup()
+    }
+
+    // 异常路径：服务端错误抛错，不得产生楼层通知
+    const failed: { text: string }[] = []
+    const h2 = createHarness(
+      async (payload) => ({ payload, warnings: [] }),
+      (_body, res) => {
+        res.writeHead(500, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'server error' }))
+      },
+      (notification) => { failed.push(notification) }
+    )
+    const serverUrl2 = await listen(h2.server)
+    const connection2 = await h2.connect(serverUrl2)
+    try {
+      await expect(h2.gateway.chatCompletion({ connectionId: connection2.id, messages: [{ role: 'user', content: '写一段' }] })).rejects.toThrow()
+      expect(failed).toEqual([])
+    } finally {
+      h2.cleanup()
     }
   })
 })

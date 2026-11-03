@@ -11,7 +11,7 @@
  */
 
 import { createEventBus, EVENT_TYPES, type TavernEventBus } from './event-bus.js'
-import { createTavernHelperStub, unimplemented, type ShimDiagnostic } from './stubs.js'
+import { createTavernHelperStub, createTavernHelperVariablesStore, unimplemented, type ShimDiagnostic } from './stubs.js'
 import { createInternalModules, type InternalModules } from './internal-modules.js'
 import { generateCorrelationId } from '../../shared/platform-bridge/transport.js'
 
@@ -32,6 +32,12 @@ export interface TavernBootstrapState {
   presetScripts: { id: string; name: string; content: string }[]
   chatCompletionSettings: Record<string, unknown> | null
   extensionSettings: Record<string, unknown> | null
+  /**
+   * 变量与消息状态注水（票据 T5）：sidecar 侧持久化的 TavernHelper 变量桶（键
+   * 'global' / 'script:{id}'，与内核写穿透落点一致）与楼层镜像（ctx.chat 元素子集）。
+   * 缺省（旧 sidecar / 测试替身未携带）时内核从空状态起。
+   */
+  chatState?: { variables: Record<string, Record<string, unknown>>; messages: Record<string, unknown>[] }
 }
 
 export interface TavernShimBridge {
@@ -152,6 +158,36 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
     // 具体内容随引导状态注入。
     regex: []
   }
+
+  // 变量与消息状态桥（票据 T5）：内核持同步镜像（酒馆助手语义是同步调用），sidecar 经
+  // tavern.vars.write / tavern.messages.write 持久化；boot 时随引导状态 chatState 注水。
+  const variablesStore = createTavernHelperVariablesStore()
+  const writeVariableState = (payload: Record<string, unknown>) => {
+    void bridge.invoke('tavern.vars.write', payload).catch((error) => {
+      record('script-warning', `tavern.vars.write 写穿透失败: ${error instanceof Error ? error.message : String(error)}`)
+    })
+  }
+  const writeMessageState = (payload: Record<string, unknown>) => {
+    void bridge.invoke('tavern.messages.write', payload).catch((error) => {
+      record('script-warning', `tavern.messages.write 写穿透失败: ${error instanceof Error ? error.message : String(error)}`)
+    })
+  }
+
+  // MESSAGE_RECEIVED 闭环：sidecar 在网关响应完成后推送楼层，内核放进 ctx.chat 并发事件；
+  // 监听器（非流式输出预处理）就地改写后，与推送时快照比对检出差异并回写 sidecar 持久化。
+  bridge.onEvent('tavern:message-received', async (raw) => {
+    const { messageId, type, message } = (raw ?? {}) as { messageId?: unknown; type?: unknown; message?: Record<string, unknown> }
+    if (!Number.isInteger(messageId) || !message || typeof message !== 'object') return
+    const index = messageId as number
+    const floor = { ...message }
+    context.chat[index] = floor
+    const snapshot = JSON.stringify(floor)
+    await eventBus.emit(EVENT_TYPES.MESSAGE_RECEIVED, index, typeof type === 'string' ? type : 'normal')
+    const mutated = context.chat[index] as Record<string, unknown>
+    if (mutated && JSON.stringify(mutated) !== snapshot) {
+      writeMessageState({ op: 'set', message_id: index, message: { ...mutated } })
+    }
+  })
 
   const context: TavernContext = {
     chatCompletionSettings,
@@ -309,6 +345,17 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
       Object.assign(extensionSettings, stripCredentialFields(state.extensionSettings ?? {}, (detail) =>
         record('credential-stripped', detail)
       ) as Record<string, unknown>)
+      // 变量与消息状态注水：桶键 'global' / 'script:{id}' 与写穿透落点互逆
+      const chatState = state.chatState
+      if (chatState) {
+        for (const [key, bucket] of Object.entries(chatState.variables ?? {})) {
+          const isScriptBucket = key.startsWith('script:')
+          variablesStore.replaceVariables({ type: isScriptBucket ? 'script' : undefined, script_id: isScriptBucket ? key.slice('script:'.length) : undefined, variables: bucket })
+        }
+        for (const [index, floor] of (chatState.messages ?? []).entries()) {
+          context.chat[index] = { ...floor }
+        }
+      }
       kernel.internalModules = createInternalModules({ chatCompletionSettings, record, stVersion })
       context.streamingProcessor = kernel.internalModules.streamingProcessor
       // 时序与酒馆一致：预设引导脚本先执行（登记正则绑定），远程注入脚本随后注入
@@ -329,7 +376,15 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
       // 直接写 SillyTavern.extensionSettings.regexBinding_scriptId（酒馆助手脚本域同形状）
       target.SillyTavern = { getContext: () => kernel.getContext(), extensionSettings }
       target.getScriptId = () => currentScriptId
-      target.TavernHelper = { getScriptId: () => currentScriptId, ...createTavernHelperStub(record) }
+      target.TavernHelper = {
+        getScriptId: () => currentScriptId,
+        ...createTavernHelperStub(record, {
+          variables: variablesStore,
+          chat: context.chat as Record<string, unknown>[],
+          writeVariables: writeVariableState,
+          writeMessages: writeMessageState
+        })
+      }
       if (options.$ !== undefined) target.$ = options.$
       target.versionNumber = parseVersionNumber(stVersion)
       // 页面 fetch 基座：脚本（远程注入脚本）在启动后包装 globalThis.fetch
