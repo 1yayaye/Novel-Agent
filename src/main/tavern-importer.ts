@@ -4,11 +4,16 @@ import {
   SOLIUMBRA_TOOL_NAME,
   type NovelPromptPreset,
   type PresetBlock,
+  type PresetRemoteScript,
   type PresetToolCalling
 } from '../shared/prompt-settings.js'
 import { ProjectError } from './project-store.js'
 
 const ANGLE_BLOCK_MAX_LENGTH = 262_144
+
+/** 远程 URL 主体字符集：空白、引号与尖括号终止匹配（正文代码里的 `</code>`、引号包裹等）。 */
+const REMOTE_URL_PATTERN = /https?:\/\/[^\s<>"'`]+/g
+const REMOTE_URL_TRAILING_TRIM = /[.,;:!?)\]}>]+$/
 
 /**
  * 单遍扫描并替换所有 `<<<...>>>` 宏块。
@@ -414,6 +419,44 @@ export function resolveTavernVariables(prompts: Array<{
   return vars
 }
 
+export interface TavernScriptInventory {
+  /** 预设是否携带酒馆助手脚本（含停用脚本）：携带即进入脚本执行门禁 */
+  hasScripts: boolean
+  /** 全部脚本内容中枚举出的远程 URL，同一 URL 合并其所在脚本名 */
+  remoteScripts: PresetRemoteScript[]
+}
+
+/**
+ * 枚举酒馆预设全部脚本内容中的远程 URL（http/https）。
+ *
+ * 脚本内容指 extensions.tavern_helper.scripts[*].content——酒馆助手脚本与 SPreset
+ * 等引导代码的逻辑本体所在；停用脚本同样扫描，清单公示预设携带了什么，执行与否
+ * 由脚本执行门禁决定。提示词正文与正则脚本中的 URL 不属于可执行脚本，不进清单，
+ * 避免把带参考链接的普通预设误判为携带远程脚本。快速导入与 AI 转换两条路径共用。
+ */
+export function collectTavernScripts(parsed: unknown): TavernScriptInventory {
+  const scripts = (parsed as { extensions?: { tavern_helper?: { scripts?: unknown } } })?.extensions?.tavern_helper?.scripts
+  if (!Array.isArray(scripts) || scripts.length === 0) return { hasScripts: false, remoteScripts: [] }
+  const urls = new Map<string, string[]>()
+  scripts.forEach((script, index) => {
+    const content = String((script as { content?: unknown } | null)?.content ?? '')
+    const name = String((script as { name?: unknown } | null)?.name || `Script ${index + 1}`)
+    for (const match of content.matchAll(REMOTE_URL_PATTERN)) {
+      const url = match[0].replace(REMOTE_URL_TRAILING_TRIM, '')
+      const foundIn = urls.get(url)
+      if (foundIn) {
+        if (!foundIn.includes(name)) foundIn.push(name)
+      } else {
+        urls.set(url, [name])
+      }
+    }
+  })
+  return {
+    hasScripts: true,
+    remoteScripts: [...urls].map(([url, foundIn]) => ({ url, foundIn }))
+  }
+}
+
 /**
  * 解析 SillyTavern Preset JSON 或导出的 NovelPromptPreset
  */
@@ -536,12 +579,17 @@ export function parseTavernPreset(jsonContent: string, fallbackName?: string): N
 
   const detectedToolCalling = detectPresetToolCalling(parsed, presetName, jsonContent, registerParts)
 
+  // 携带脚本的预设进入脚本执行门禁：公示远程清单并默认未确认（拒绝执行）；
+  // 无脚本预设不带门禁字段，行为完全不变。
+  const scripts = collectTavernScripts(parsed)
+
   return {
     id: randomUUID(),
     name: presetName,
     description: presetDescription,
     blocks,
     toolCalling: detectedToolCalling,
+    ...(scripts.hasScripts ? { remoteScripts: scripts.remoteScripts, scriptExecution: { confirmed: false } } : {}),
     createdAt: Date.now(),
     updatedAt: Date.now()
   }

@@ -36,6 +36,15 @@ export const PresetConversionUsageSchema = z.object({
   requests: z.number().int().nonnegative(), reportedRequests: z.number().int().nonnegative()
 })
 
+// 远程脚本清单条目：预设脚本内容中发现的远程 URL 及发现它的脚本条目名。
+// 远程注入脚本（如 SPreset 的 inject.js）在预设文件内只存引导代码，逻辑本体在运行时
+// 从这些地址拉取；清单用于导入界面公示，执行与否由脚本执行门禁决定。
+export const PresetRemoteScriptSchema = z.object({
+  url: z.string().min(1),
+  foundIn: z.array(z.string().min(1)).min(1)
+})
+export type PresetRemoteScript = z.infer<typeof PresetRemoteScriptSchema>
+
 export const PresetConversionReportSchema = z.object({
   sourceFingerprint: z.string(),
   fileName: z.string().optional(),
@@ -46,6 +55,8 @@ export const PresetConversionReportSchema = z.object({
   convertedFingerprint: z.string(),
   modified: z.boolean(),
   compatibility: z.literal('ai-adapted-static'),
+  // 远程脚本清单：预设脚本内容中枚举出的远程 URL（可选，旧报告无此字段）
+  remoteScripts: z.array(PresetRemoteScriptSchema).optional(),
   items: z.array(z.object({
     sourceId: z.string(),
     path: z.string(),
@@ -86,20 +97,38 @@ export const NovelPromptPresetSchema = z.object({
   blocks: z.array(PresetBlockSchema),
   toolCalling: PresetToolCallingSchema.optional(),
   conversionReport: PresetConversionReportSchema.optional(),
+  // 脚本执行门禁（两个新字段仅携带酒馆助手脚本的预设才会有；无脚本预设不带，行为不变）：
+  // remoteScripts —— 全部脚本内容中枚举出的远程 URL 清单，公示脚本会从哪里拉取逻辑本体；
+  // scriptExecution —— 逐预设确认状态。缺省或 confirmed=false 一律拒绝执行。
+  remoteScripts: z.array(PresetRemoteScriptSchema).optional(),
+  scriptExecution: z.object({ confirmed: z.boolean() }).optional(),
   createdAt: z.number(),
   updatedAt: z.number()
 })
 export type NovelPromptPreset = z.infer<typeof NovelPromptPresetSchema>
 
+/**
+ * 脚本执行门禁的唯一判定：全局开关与逐预设确认必须同时满足。
+ * 旧记录缺门禁字段时视作未确认，即默认拒绝。
+ */
+export function isScriptExecutionAllowed(preset: NovelPromptPreset | null, globalEnabled: boolean): boolean {
+  return Boolean(globalEnabled && preset?.scriptExecution?.confirmed)
+}
+
 export const PresetStoreDataSchema = z.object({
   activePresetId: z.string().nullable(),
-  presets: z.array(NovelPromptPresetSchema)
+  presets: z.array(NovelPromptPresetSchema),
+  // 全局脚本执行开关：缺省即关闭。关闭时任何预设的脚本（含远程注入脚本）都不执行，
+  // 无论其逐预设确认状态；作为随时可关的总闸与确认机制互为双保险。
+  // 用可选而非 default(false)：旧预设库文件不加键、往返形状不变，默认拒绝由门禁判定承担。
+  scriptExecutionEnabled: z.boolean().optional()
 })
 export type PresetStoreData = z.infer<typeof PresetStoreDataSchema>
 
 export const DEFAULT_PRESET_STORE: PresetStoreData = {
   activePresetId: null,
-  presets: []
+  presets: [],
+  scriptExecutionEnabled: false
 }
 
 export const PromptSettingsStateSchema = z.object({

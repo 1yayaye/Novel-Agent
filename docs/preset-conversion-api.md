@@ -173,6 +173,7 @@ type PresetConversionReport = {
   convertedFingerprint: string
   modified: boolean
   compatibility: 'ai-adapted-static'
+  remoteScripts?: Array<{ url: string; foundIn: string[] }>
   items: Array<{
     sourceId: string
     path: string
@@ -189,6 +190,16 @@ type PresetConversionReport = {
 ```
 
 报告在 `result.preset.conversionReport` 中，没有独立的 `result.report` 字段。酒馆 AI 结果必有报告，本项目格式可以没有报告或携带原报告。`model` 只记录连接身份和版本，不包含端点密钥。
+
+### 脚本执行门禁
+
+携带酒馆助手脚本（`extensions.tavern_helper.scripts`，含停用脚本）的预设进入脚本执行门禁，两条导入路径（快速静态导入与 AI 转换）行为一致：
+
+- 预设记录新增可选字段 `remoteScripts`（全部脚本内容中枚举出的远程 URL 清单，同一 URL 合并其所在脚本名；提示词正文与正则脚本中的 URL 不算远程脚本）与 `scriptExecution`（逐预设确认状态）。
+- 导入时 `scriptExecution` 固定为 `{ confirmed: false }`，即默认未确认、拒绝执行；确认与否由用户在导入界面逐预设决定并随预设库持久化。
+- 预设库另有全局开关 `scriptExecutionEnabled`（缺省即关闭）：关闭时任何预设的脚本都不执行。实际执行须同时满足「全局开关开启」与「该预设已确认」，判定集中在共享的 `isScriptExecutionAllowed`。
+- 无脚本预设不带门禁字段，导入与运行行为完全不变；旧预设记录缺字段视作未确认。
+- 兼容报告同样携带 `remoteScripts`，供报告视图公示。转换流程本身不下载、不执行任何远程资源。
 
 每个来源条目都有处理结论：`retained` 表示保留为静态块，`adapted` 表示改写，`ignored` 表示有理由地略过，`unsupported` 表示当前静态能力无法承载。前两者必须产生块，后两者必须没有目标块。脚本或正则产生静态块时必须是 `adapted` 且具有损失说明。目标块 ID 由后端生成，供报告定位；自动补足的必要资料插槽没有来源条目。
 
