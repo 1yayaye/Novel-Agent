@@ -16,6 +16,7 @@ import {
   Radio,
   Search,
   Sliders,
+  Terminal,
   Sparkles
 } from 'lucide-react'
 import { Button } from '@appica/ui-react/button'
@@ -181,6 +182,14 @@ export function NavRail({
           icon: FileDown,
           title: '导出为 TXT / Markdown / EPUB',
           isActive: (d) => d === 'export'
+        },
+        {
+          id: 'model_log',
+          label: '模型通信日志',
+          miniLabel: '日志',
+          icon: Terminal,
+          title: '模型请求与返回的完整通信记录（最近 60 条）',
+          isActive: (d) => d === 'model_log'
         }
       ]
     }

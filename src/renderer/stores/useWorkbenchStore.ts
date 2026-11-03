@@ -21,6 +21,7 @@ export type DialogType =
   | 'outline'
   | 'knowledge'
   | 'book_summary'
+  | 'model_log'
 
 export interface WorkbenchState {
   isNavExpanded: boolean

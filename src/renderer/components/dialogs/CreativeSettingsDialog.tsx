@@ -66,6 +66,8 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
   const [savingPresets, setSavingPresets] = useState(false)
   const [expandedBlocks, setExpandedBlocks] = useState<Record<string, boolean>>({})
   const [importFile, setImportFile] = useState<File | null>(null)
+  // 静态导入为默认路径（零 Token：本地宏清洗并 1:1 保留预设拓扑）；AI 转换为显式选择的次要入口
+  const importModeRef = useRef<'static' | 'ai'>('static')
   const [viewingReportPreset, setViewingReportPreset] = useState<NovelPromptPreset | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
@@ -197,10 +199,38 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (file) {
-      setImportFile(file)
-    }
     e.target.value = ''
+    if (!file) return
+    if (importModeRef.current === 'ai') {
+      setImportFile(file)
+      return
+    }
+    void handleStaticImport(file)
+  }
+
+  // 静态导入：走 prompt.parseTavernFile（本地解析、宏清洗、工具声明还原），不调用模型、不产生兼容报告；
+  // 导入后直接设为当前活跃预设，Block 细节可在本对话框中继续审阅调整。
+  const handleStaticImport = async (file: File) => {
+    if (savingPresets) return
+    try {
+      const jsonContent = await file.text()
+      const preset = await window.novelAgent.prompt.parseTavernFile(jsonContent)
+      const fallbackName = file.name.replace(/\.json$/i, '').trim()
+      const finalizedPreset: NovelPromptPreset = {
+        ...preset,
+        name: preset.name && preset.name !== '酒馆导入预设' ? preset.name : (fallbackName || preset.name)
+      }
+      const latest = await window.novelAgent.prompt.getPresetStore()
+      const result = await window.novelAgent.prompt.savePresetStore({
+        activePresetId: finalizedPreset.id,
+        presets: [...latest.store.presets, finalizedPreset]
+      })
+      setPresetStoreDraft(result.store)
+      setSavedPresetStore(result.store)
+      showToast(`已静态导入「${finalizedPreset.name}」（${finalizedPreset.blocks.length} 个 Block）并设为当前预设`, 'success')
+    } catch (err) {
+      showToast(errorText(err, '静态导入失败：文件不是有效的酒馆预设'), 'error')
+    }
   }
 
   const updateActivePreset = (updater: (preset: NovelPromptPreset) => NovelPromptPreset) => {
@@ -651,11 +681,22 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() => fileInputRef.current?.click()}
+                          onClick={() => { importModeRef.current = 'static'; fileInputRef.current?.click() }}
                           disabled={savingPresets}
                           className="text-xs border-[#dacdbe] hover:bg-[#efe6da]"
+                          title="本地静态导入：宏清洗并 1:1 保留预设拓扑，不消耗 Token"
                         >
                           <Upload size={13} className="mr-1" />导入酒馆预设 (.json)
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => { importModeRef.current = 'ai'; fileInputRef.current?.click() }}
+                          disabled={savingPresets}
+                          className="text-xs border-[#dacdbe] hover:bg-[#efe6da]"
+                          title="调用所选模型分批分析并适配预设，消耗 Token"
+                        >
+                          <Sparkles size={13} className="mr-1" />AI 转换导入…
                         </Button>
                         <Button
                           variant="outline"
@@ -710,12 +751,15 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                       <div className="space-y-1">
                         <h3 className="text-sm font-bold text-[#2c2523]">尚未导入或创建预设</h3>
                         <p className="text-xs text-[#7d6b59] max-w-md mx-auto leading-relaxed">
-                          本项目已升级为纯预设驱动的提示词架构。您可以直接导入 SillyTavern (酒馆) 的预设 JSON 文件（系统将自动完成宏替换与去杂质），或者新建一套空白预设。
+                          本项目已升级为纯预设驱动的提示词架构。您可以直接导入 SillyTavern (酒馆) 的预设 JSON 文件（默认本地静态导入：自动完成宏替换与去杂质、1:1 保留预设拓扑，不消耗 Token），也可以选择 AI 转换导入获得逐条兼容报告，或新建一套空白预设。
                         </p>
                       </div>
                       <div className="flex items-center justify-center gap-3 pt-2">
-                        <Button onClick={() => fileInputRef.current?.click()} className="bg-[#2d6a4f] text-white hover:bg-[#23533e] text-xs">
+                        <Button onClick={() => { importModeRef.current = 'static'; fileInputRef.current?.click() }} className="bg-[#2d6a4f] text-white hover:bg-[#23533e] text-xs">
                           <Upload size={13} className="mr-1.5" />导入酒馆预设 (.json)
+                        </Button>
+                        <Button variant="outline" onClick={() => { importModeRef.current = 'ai'; fileInputRef.current?.click() }} className="text-xs border-[#dacdbe]">
+                          <Sparkles size={13} className="mr-1.5" />AI 转换导入…
                         </Button>
                         <Button variant="outline" onClick={handleCreateBlankPreset} className="text-xs border-[#dacdbe]">
                           <Plus size={13} className="mr-1.5" />新建空白预设

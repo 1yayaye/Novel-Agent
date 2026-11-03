@@ -105,9 +105,16 @@ public sealed class SidecarSupervisor : IAsyncDisposable
     /// </summary>
     public async Task SendMessageAsync(string jsonLine)
     {
+        // 渲染层首屏请求可能早于 sidecar 进程就绪（Node 启动需数百毫秒到数秒）。
+        // 这里短暂等待而不是立刻失败，避免启动瞬间界面出现泛化的转发错误。
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(8);
+        while ((_stdinWriter == null || !IsRunning) && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(100, _cts.Token);
+        }
         if (_stdinWriter == null || !IsRunning)
         {
-            throw new InvalidOperationException("Sidecar is not running.");
+            throw new InvalidOperationException("模型服务（sidecar）尚未就绪或已退出，请稍后重试；若持续出现请重启应用。");
         }
 
         await _stdinWriter.WriteLineAsync(jsonLine.AsMemory(), _cts.Token);

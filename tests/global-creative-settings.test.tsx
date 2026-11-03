@@ -85,6 +85,27 @@ describe('global creative settings and request preview', () => {
     expect(savedArg.presets[0].blocks.find((b) => b.name === '系统创作设定')?.enabled).toBe(false)
   })
 
+  it('statically imports a tavern preset without AI conversion and activates it', async () => {
+    render(<CreativeSettingsDialog onClose={vi.fn()} />)
+    await screen.findByText('尚未创建或导入预设')
+    fireEvent.click(screen.getAllByRole('button', { name: '导入酒馆预设 (.json)' })[0])
+    // 解析结果无有效名称（兜底名「酒馆导入预设」）时应回退到文件名
+    bridge.prompt.parseTavernFile.mockResolvedValueOnce({ id: 'imported-1', name: '酒馆导入预设', blocks: [], createdAt: 1, updatedAt: 1 })
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    const file = new File(['{"prompts":[]}'], 'Meowssiah 1.9.12.json', { type: 'application/json' })
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    await act(async () => { fireEvent.change(input) })
+    await waitFor(() => expect(bridge.prompt.parseTavernFile).toHaveBeenCalledWith('{"prompts":[]}'))
+    await waitFor(() => expect(bridge.prompt.savePresetStore).toHaveBeenCalledTimes(1))
+    const savedArg = bridge.prompt.savePresetStore.mock.calls[0][0] as PresetStoreData
+    expect(savedArg.activePresetId).toBe('imported-1')
+    expect(savedArg.presets).toHaveLength(1)
+    // 文件内无 name 字段时回退到文件名
+    expect(savedArg.presets[0].name).toBe('Meowssiah 1.9.12')
+    // 静态导入不应触发 AI 转换
+    expect((bridge.prompt as { startPresetConversion?: unknown }).startPresetConversion ?? null).toBeNull()
+  })
+
   it('retains draft when saving preset store fails', async () => {
     bridge.prompt.savePresetStore.mockRejectedValue(new Error('磁盘无法写入'))
     const preset: NovelPromptPreset = {

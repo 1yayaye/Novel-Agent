@@ -28,6 +28,7 @@ describe('NavRail (Lifecycle 4-Section Workspaces & Expandable Label Support)', 
     expect(html).toContain('设定')
     expect(html).toContain('文风')
     expect(html).toContain('模型')
+    expect(html).toContain('日志')
     // Active state when activeDialog is null should highlight writing
     expect(html).toContain('rail-active')
   })
@@ -57,6 +58,7 @@ describe('NavRail (Lifecycle 4-Section Workspaces & Expandable Label Support)', 
     expect(html).toContain('大纲与故事脉络')
     expect(html).toContain('文学文风报告')
     expect(html).toContain('模型连接配置')
+    expect(html).toContain('模型通信日志')
     expect(html).toContain('收起导航')
   })
 
@@ -94,6 +96,19 @@ describe('NavRail (Lifecycle 4-Section Workspaces & Expandable Label Support)', 
     )
     expect(htmlConn).toContain('rail-active')
     expect(htmlConn).toContain('aria-label="模型连接配置"')
+  })
+
+  it('marks the model communication log nav item as active properly', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(NavRail, {
+        activeDialog: 'model_log',
+        isExpanded: true,
+        onToggleExpanded: vi.fn(),
+        onSelectAction: vi.fn()
+      })
+    )
+    expect(html).toContain('rail-active')
+    expect(html).toContain('aria-label="模型通信日志"')
   })
 
   it('correctly activates candidate review, issues, and suggestion nav items', () => {

@@ -164,6 +164,12 @@ public sealed class IpcBridge
                 SendRpcErrorResponse(id, "SIDECAR_NOT_RUNNING", "Sidecar is not running.");
             }
         }
+        catch (InvalidOperationException ex)
+        {
+            // sidecar 未就绪/已退出等可预期的生命周期问题：把原因直接告诉界面，而不是笼统的转发失败
+            Debug.WriteLine($"[IpcBridge] Sidecar unavailable: {ex.Message}");
+            SendRpcErrorResponse(requestId, "SIDECAR_NOT_READY", ex.Message);
+        }
         catch (Exception ex)
         {
             Debug.WriteLine($"[IpcBridge] Exception handling web message: {ex}");
