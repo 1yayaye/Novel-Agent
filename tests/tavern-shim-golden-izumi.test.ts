@@ -21,7 +21,7 @@ const PRESET_FILE = 'Izumi 1002.json'
 describe('golden：Izumi 1002 直通路径（悬浮窗 UI 不可用，生成路径不受影响）', () => {
   let result: Awaited<ReturnType<typeof runGoldenPassthrough>>
 
-  it('脚本在兼容层执行并降级，生成完成且预设内容直通出网请求', { timeout: 120000 }, async () => {
+  it('脚本在兼容层执行并降级，生成完成且预设内容直通出网请求', { timeout: 180000 }, async () => {
     result = await runGoldenPassthrough({
       presetFile: PRESET_FILE,
       remoteScriptPolicy: () => false
@@ -41,5 +41,5 @@ describe('golden：Izumi 1002 直通路径（悬浮窗 UI 不可用，生成路�
     // 远程 URL 噪声按拉取失败落诊断，未静默
     const fetchFailed = result.diagnostics.filter((entry) => entry.kind === 'script-fetch-failed')
     expect(fetchFailed.length).toBeGreaterThan(0)
-  }, 180000)
+  })
 })

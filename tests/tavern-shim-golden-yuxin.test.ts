@@ -24,7 +24,7 @@ const PRESET_FILE = '[主预设] V19.7.3 狐神抚 · 毓忻.json'
 describe.skipIf(!remoteInjectReachable)('golden：毓忻（狐神抚）直通路径（引导脚本 + 悬浮窗 UI 不可用）', () => {
   let result: Awaited<ReturnType<typeof runGoldenPassthrough>>
 
-  it('引导脚本执行、悬浮窗脚本共存，预设内容直通出网请求', { timeout: 180000 }, async () => {
+  it('引导脚本执行、悬浮窗脚本共存，预设内容直通出网请求', { timeout: 240000 }, async () => {
     result = await runGoldenPassthrough({
       presetFile: PRESET_FILE,
       remoteScriptPolicy: (url) => url === REMOTE_INJECT_URL
@@ -52,5 +52,5 @@ describe.skipIf(!remoteInjectReachable)('golden：毓忻（狐神抚）直通路
     // 玄狐脚本里的噪声 URL 按网络策略拒绝拉取，落诊断且未静默
     const fetchFailed = result.diagnostics.filter((entry) => entry.kind === 'script-fetch-failed')
     expect(fetchFailed.length).toBeGreaterThan(0)
-  }, 240000)
+  })
 })

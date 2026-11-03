@@ -21,7 +21,7 @@ const PRESET_FILE = 'Kemini_Dramatron_v3.1.json'
 describe('golden：Kemini Dramatron 直通路径（配置向导 UI 不可用，生成路径不受影响）', () => {
   let result: Awaited<ReturnType<typeof runGoldenPassthrough>>
 
-  it('脚本休眠不破坏生成，预设内容直通出网请求', { timeout: 120000 }, async () => {
+  it('脚本休眠不破坏生成，预设内容直通出网请求', { timeout: 180000 }, async () => {
     result = await runGoldenPassthrough({
       presetFile: PRESET_FILE,
       remoteScriptPolicy: () => false
@@ -38,5 +38,5 @@ describe('golden：Kemini Dramatron 直通路径（配置向导 UI 不可用，�
     // 脚本内容里的 http URL 按仅允许 https 的语义落「拉取失败」诊断，未静默
     const fetchFailed = result.diagnostics.filter((entry) => entry.kind === 'script-fetch-failed')
     expect(fetchFailed.length).toBeGreaterThan(0)
-  }, 180000)
+  })
 })

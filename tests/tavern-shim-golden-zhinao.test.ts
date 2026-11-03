@@ -17,7 +17,7 @@ const PRESET_FILE = '智脑-Z（10.1）-2.json'
 describe('golden：智脑-Z 直通路径（无脚本预设，兼容层空转）', () => {
   let result: Awaited<ReturnType<typeof runGoldenPassthrough>>
 
-  it('门禁拒绝空转，预设内容直通出网请求', { timeout: 120000 }, async () => {
+  it('门禁拒绝空转，预设内容直通出网请求', { timeout: 180000 }, async () => {
     result = await runGoldenPassthrough({ presetFile: PRESET_FILE })
 
     // 无脚本预设不带门禁字段：默认未确认 → 兼容层引导按拒绝语义空转，无脚本注入
@@ -32,5 +32,5 @@ describe('golden：智脑-Z 直通路径（无脚本预设，兼容层空转）'
 
     // 生成完成
     expect(result.finalState).toBe('completed')
-  }, 180000)
+  })
 })
