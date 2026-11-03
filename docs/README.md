@@ -53,6 +53,7 @@ docs/
 | [`frontend-architecture.md`](./frontend-architecture.md) | React 19 + Tailwind v4 + Zustand 领域切片架构，温润拿铁（Warm Latte）卡片叙事流与 Action Dock | 前端组件开发与交互模型扩展 |
 | [`project-compatibility-and-capabilities.md`](./project-compatibility-and-capabilities.md) | 项目 schema_version 校验规则、只读保护与能力契约（`OpenProjectResult.capabilities`） | 项目存储管理与多版本隔离 |
 | [`gemini-review.md`](./gemini-review.md) | Gemini 针对架构设计、模块深度与代码整洁度的评审报告与整改清单 | 架构审查与基准对齐 |
+| [`model-communication-log.md`](./model-communication-log.md) | 模型通信日志：chat completions 请求/返回的完整记录、保留策略与诊断 IPC 契约 | 排查模型请求问题与核对 Token 用量 |
 
 ---
 
