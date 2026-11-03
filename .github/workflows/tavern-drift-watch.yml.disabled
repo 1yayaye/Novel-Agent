@@ -1,0 +1,16 @@
+# 漂移哨兵定时任务模板。本仓库未启用 CI：使用时把文件改名为 tavern-drift-watch.yml。
+# 脚本只依赖 Node 原生能力，无需安装依赖；脚本内容漂移时以非零退出使任务失败。
+name: tavern-drift-watch
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/tavern-drift-watch.mjs
