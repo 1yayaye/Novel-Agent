@@ -5,6 +5,7 @@ import {
   type NovelPromptPreset,
   type PresetBlock,
   type PresetRemoteScript,
+  type PresetTavernScript,
   type PresetToolCalling
 } from '../shared/prompt-settings.js'
 import { ProjectError } from './project-store.js'
@@ -424,6 +425,8 @@ export interface TavernScriptInventory {
   hasScripts: boolean
   /** 全部脚本内容中枚举出的远程 URL，同一 URL 合并其所在脚本名 */
   remoteScripts: PresetRemoteScript[]
+  /** 启用的引导脚本原文（停用脚本不执行，但远程 URL 仍进公示清单） */
+  tavernScripts: PresetTavernScript[]
 }
 
 /**
@@ -436,11 +439,18 @@ export interface TavernScriptInventory {
  */
 export function collectTavernScripts(parsed: unknown): TavernScriptInventory {
   const scripts = (parsed as { extensions?: { tavern_helper?: { scripts?: unknown } } })?.extensions?.tavern_helper?.scripts
-  if (!Array.isArray(scripts) || scripts.length === 0) return { hasScripts: false, remoteScripts: [] }
+  if (!Array.isArray(scripts) || scripts.length === 0) return { hasScripts: false, remoteScripts: [], tavernScripts: [] }
   const urls = new Map<string, string[]>()
+  const tavernScripts: PresetTavernScript[] = []
   scripts.forEach((script, index) => {
     const content = String((script as { content?: unknown } | null)?.content ?? '')
     const name = String((script as { name?: unknown } | null)?.name || `Script ${index + 1}`)
+    // 引导脚本 id 在导入时生成并随预设持久化：兼容层执行该脚本时 getScriptId() 返回它，
+    // 引导脚本把它登记进 regexBinding_scriptId（正则绑定锁定面）。
+    const enabled = (script as { enabled?: unknown } | null)?.enabled !== false
+    if (enabled && content.trim()) {
+      tavernScripts.push({ id: randomUUID(), name, content })
+    }
     for (const match of content.matchAll(REMOTE_URL_PATTERN)) {
       const url = match[0].replace(REMOTE_URL_TRAILING_TRIM, '')
       const foundIn = urls.get(url)
@@ -453,7 +463,8 @@ export function collectTavernScripts(parsed: unknown): TavernScriptInventory {
   })
   return {
     hasScripts: true,
-    remoteScripts: [...urls].map(([url, foundIn]) => ({ url, foundIn }))
+    remoteScripts: [...urls].map(([url, foundIn]) => ({ url, foundIn })),
+    tavernScripts
   }
 }
 
@@ -582,6 +593,10 @@ export function parseTavernPreset(jsonContent: string, fallbackName?: string): N
   // 携带脚本的预设进入脚本执行门禁：公示远程清单并默认未确认（拒绝执行）；
   // 无脚本预设不带门禁字段，行为完全不变。
   const scripts = collectTavernScripts(parsed)
+  // 预设级正则原文（ST extensions.regex_scripts）：直通路径下由兼容层按酒馆语义读写
+  const presetRegexScripts = (parsed?.extensions?.regex_scripts as unknown[] | undefined)?.filter(
+    (entry) => entry && typeof entry === 'object'
+  ) as Record<string, unknown>[] | undefined
 
   return {
     id: randomUUID(),
@@ -589,7 +604,8 @@ export function parseTavernPreset(jsonContent: string, fallbackName?: string): N
     description: presetDescription,
     blocks,
     toolCalling: detectedToolCalling,
-    ...(scripts.hasScripts ? { remoteScripts: scripts.remoteScripts, scriptExecution: { confirmed: false } } : {}),
+    ...(scripts.hasScripts ? { remoteScripts: scripts.remoteScripts, scriptExecution: { confirmed: false }, tavernScripts: scripts.tavernScripts } : {}),
+    ...(presetRegexScripts?.length ? { regexScripts: presetRegexScripts } : {}),
     createdAt: Date.now(),
     updatedAt: Date.now()
   }

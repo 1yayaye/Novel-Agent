@@ -45,6 +45,21 @@ export const PresetRemoteScriptSchema = z.object({
 })
 export type PresetRemoteScript = z.infer<typeof PresetRemoteScriptSchema>
 
+// 酒馆助手引导脚本：预设内启用的脚本原文。直通路径下兼容层按酒馆原生语义执行它
+// （注册 regexBinding_scriptId、注入远程注入脚本）；停用脚本不进入执行清单，
+// 但其远程 URL 仍进 remoteScripts 公示清单。
+export const PresetTavernScriptSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  content: z.string()
+})
+export type PresetTavernScript = z.infer<typeof PresetTavernScriptSchema>
+
+// 预设级正则脚本原文（ST extensions.regex_scripts 条目，字段面见
+// docs/tavern-shim-interface.md §2）。保留原文而非投影：兼容层里的脚本会读写这些条目。
+export const PresetRegexScriptSchema = z.record(z.string(), z.unknown())
+export type PresetRegexScript = z.infer<typeof PresetRegexScriptSchema>
+
 export const PresetConversionReportSchema = z.object({
   sourceFingerprint: z.string(),
   fileName: z.string().optional(),
@@ -102,6 +117,10 @@ export const NovelPromptPresetSchema = z.object({
   // scriptExecution —— 逐预设确认状态。缺省或 confirmed=false 一律拒绝执行。
   remoteScripts: z.array(PresetRemoteScriptSchema).optional(),
   scriptExecution: z.object({ confirmed: z.boolean() }).optional(),
+  // 直通路径运行时资产（仅携带脚本/正则的预设才有）：启用的引导脚本原文与预设级正则原文，
+  // 由 tavern-runtime 原样下发给兼容层；无脚本预设不带，行为不变。
+  tavernScripts: z.array(PresetTavernScriptSchema).optional(),
+  regexScripts: z.array(PresetRegexScriptSchema).optional(),
   createdAt: z.number(),
   updatedAt: z.number()
 })

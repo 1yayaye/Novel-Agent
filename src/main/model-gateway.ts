@@ -42,6 +42,15 @@ function modelLogError(error: unknown): ModelLogError {
   return { code: 'UNKNOWN_ERROR', message: error instanceof Error ? error.message : String(error) }
 }
 
+/**
+ * 直通路径的改写协作对象（构造期注入）：把网关构建的最终请求体送进酒馆运行时兼容层
+ * 改写往返（wire 级挂点，docs/tavern-shim-interface.md §6）。结构签名与 TavernRuntime 一致，
+ * 缺省（未注入）时请求原样出网，静态转换路径行为不变。
+ */
+export interface TavernRewriteCollaborator {
+  rewriteWirePayload(payload: unknown): Promise<{ payload: unknown; warnings: string[] }>
+}
+
 interface RequestBudget {
   signal: AbortSignal
   timedOut(): boolean
@@ -326,8 +335,22 @@ export class ModelGateway {
 
   constructor(
     private readonly connectionStore: ConnectionStore,
-    private readonly diagnostics?: DiagnosticsService
+    private readonly diagnostics?: DiagnosticsService,
+    private readonly rewriteCollaborator?: TavernRewriteCollaborator
   ) {}
+
+  /**
+   * wire 级挂点（两条请求路径共用）：请求体送兼容层改写往返，改写后的对象继续出网；
+   * 告警（如脚本超时照发）写入模型通信日志条目与诊断 events.log。
+   */
+  private async applyTavernRewrite(payload: Record<string, unknown>): Promise<{ payload: Record<string, unknown>; warnings: string[] }> {
+    if (!this.rewriteCollaborator) return { payload, warnings: [] }
+    const { payload: rewritten, warnings } = await this.rewriteCollaborator.rewriteWirePayload(payload)
+    if (warnings.length) {
+      this.diagnostics?.logWarning('tavern-rewrite', warnings.join('; '))
+    }
+    return { payload: (rewritten ?? payload) as Record<string, unknown>, warnings }
+  }
 
   private getQueue(connectionId: string): ConnectionQueue {
     let queue = this.queues.get(connectionId)
@@ -997,6 +1020,7 @@ export class ModelGateway {
           payload.response_format = options.responseFormat
         }
         applyToolsToPayload(payload, options)
+        const { payload: finalPayload, warnings: rewriteWarnings } = await this.applyTavernRewrite(payload)
 
         modelLogEntry = this.diagnostics?.recordModelRequest({
           connection: { id: connection.id, name: connection.name, model: connection.model },
@@ -1005,7 +1029,8 @@ export class ModelGateway {
           taskId: options.taskId,
           attempt: attempts,
           transport: 'non_stream',
-          requestPayload: payload
+          requestPayload: finalPayload,
+          warnings: rewriteWarnings
         })
 
         const activityBudget = createRequestBudget(options.signal, STREAM_IDLE_TIMEOUT_MS, '结构化模型请求超过60秒无数据')
@@ -1013,7 +1038,7 @@ export class ModelGateway {
           const response = await fetch(url, {
             method: 'POST',
             headers,
-            body: JSON.stringify(payload),
+            body: JSON.stringify(finalPayload),
             signal: activityBudget.signal,
             redirect: 'error'
           })
@@ -1181,6 +1206,7 @@ export class ModelGateway {
       payload.response_format = options.responseFormat
     }
     applyToolsToPayload(payload, options)
+    const { payload: finalPayload, warnings: rewriteWarnings } = await this.applyTavernRewrite(payload)
 
     const modelLogEntry = this.diagnostics?.recordModelRequest({
       connection: { id: connection.id, name: connection.name, model: connection.model },
@@ -1189,7 +1215,8 @@ export class ModelGateway {
       taskId: options.taskId,
       attempt,
       transport: 'stream',
-      requestPayload: payload
+      requestPayload: finalPayload,
+      warnings: rewriteWarnings
     })
     const diagnostics = this.diagnostics
 
@@ -1199,7 +1226,7 @@ export class ModelGateway {
       response = await fetch(url, {
         method: 'POST',
         headers,
-        body: JSON.stringify(payload),
+        body: JSON.stringify(finalPayload),
         signal: activityBudget.signal,
         redirect: 'error'
       })

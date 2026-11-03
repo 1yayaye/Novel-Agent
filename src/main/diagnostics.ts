@@ -24,6 +24,8 @@ export interface ModelLogRequestInput {
   attempt: number
   transport: 'stream' | 'non_stream'
   requestPayload: unknown
+  /** 兼容层改写往返的告警（脚本超时照发等）；出网载荷已是照发/改写后的最终体。 */
+  warnings?: string[]
 }
 
 // 内存环形缓冲与落盘共用同一上限：超出后淘汰最旧条目；落盘总量再受 32MB 硬顶约束。
@@ -122,6 +124,20 @@ export class DiagnosticsService {
     } catch {}
   }
 
+  /** 非致命告警（如兼容层改写超时照发）：events.log 常驻，详细日志开启时同步进会话日志。 */
+  logWarning(source: string, detail: string): void {
+    const logLine = `${JSON.stringify({ timestamp: Date.now(), level: 'warning', source, detail })}\n`
+    try {
+      writeFileSync(join(this.baseLogsDir, 'events.log'), logLine, { flag: 'a', encoding: 'utf8' })
+    } catch {}
+    if (this.detailedLoggingEnabled) {
+      try {
+        mkdirSync(this.sessionLogDir, { recursive: true })
+        writeFileSync(join(this.sessionLogDir, 'session-events.log'), logLine, { flag: 'a', encoding: 'utf8' })
+      } catch {}
+    }
+  }
+
   // 模型通信日志：始终记录每次 chat completions 的请求 payload 与返回原文（有界：内存 60 条 + model-log.jsonl）。
   // 只记请求体不记 headers——Authorization 等密钥只出现在 headers 里，payload 本身无需脱敏（参见 redactHeaders 的过滤规则）。
   recordModelRequest(input: ModelLogRequestInput): ModelLogEntry {
@@ -140,6 +156,7 @@ export class DiagnosticsService {
       attempt: input.attempt,
       transport: input.transport,
       requestPayload: input.requestPayload,
+      ...(input.warnings?.length ? { warnings: input.warnings } : {}),
       response: null
     }
     this.modelLogBuffer.push(entry)
