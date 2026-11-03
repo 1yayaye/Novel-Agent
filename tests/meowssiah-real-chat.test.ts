@@ -44,6 +44,8 @@ describe('真实测试：Meowssiah 1.9.12 静态导入 + 默认设置自由对�
 
     // 拦截全局 fetch，记录发往 chat/completions 的完整请求体（酒馆控制台等价物）
     const capturedRequests: Array<{ url: string; method: string; body: unknown }> = []
+    // 失败响应体片段：ChatService 会把请求错误吞进 state=failed，这里保留原始原因用于判断是否远程不可用
+    const capturedFailures: Array<{ url: string; status: number; errorText: string }> = []
     const originalFetch = globalThis.fetch.bind(globalThis)
     globalThis.fetch = async (input: any, init?: any) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : String(input?.url ?? '')
@@ -60,6 +62,13 @@ describe('真实测试：Meowssiah 1.9.12 静态导入 + 默认设置自由对�
       if (url.includes('/chat/completions')) {
         capturedRequests.push({ url, method: init?.method ?? 'POST', body })
         console.log(`      [抓包] POST ${url} -> ${response.status} (消息数: ${(body as any)?.messages?.length ?? '?'})`)
+        if (!response.ok) {
+          let errorText = ''
+          try {
+            errorText = (await response.clone().text()).slice(0, 300)
+          } catch {}
+          capturedFailures.push({ url, status: response.status, errorText })
+        }
       }
       return response
     }
@@ -141,6 +150,17 @@ describe('真实测试：Meowssiah 1.9.12 静态导入 + 默认设置自由对�
       await new Promise((r) => setTimeout(r, 1000))
     }
     if (!doneMessage) throw new Error('等待 300s 后仍未收到 onDone')
+
+    // 远程真实接口不可用时跳过（与 meowssiah-mode-b-real.test.ts 的跳过约定一致）：
+    // 端点依赖本地已连接的 Google AI Studio Playground 浏览器执行器，未连接时所有请求返回
+    // 503 playground_executor_unavailable，对话必然 state=failed，此时跳过而非判失败。
+    const executorUnavailable = capturedFailures.some(
+      (f) => f.errorText.includes('playground_executor_unavailable') || f.errorText.includes('请先连接 Google AI Studio Playground 浏览器执行器')
+    )
+    if (doneMessage.state === 'failed' && executorUnavailable) {
+      console.warn(`[跳过外部真实接口测试] 远程接口不可用: ${capturedFailures[capturedFailures.length - 1]?.errorText ?? '未知错误'}`)
+      return
+    }
 
     const totalDurationMs = Date.now() - startAt
     const ttftMs = deltas.length > 0 ? deltas[0].at - startAt : null
