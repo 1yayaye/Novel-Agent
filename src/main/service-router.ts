@@ -194,6 +194,7 @@ import {
 } from '../shared/project.js'
 import { ProjectError, ProjectStore } from './project-store.js'
 import type { PromptSettingsStore } from './prompt-store.js'
+import { createTavernRuntime, type TavernRuntime } from './tavern-runtime.js'
 import { parseTavernPreset } from './tavern-importer.js'
 import { ChapterRepository } from './chapter-repository.js'
 import { CreativeRepository } from './creative-repository.js'
@@ -249,6 +250,8 @@ export interface ServiceRouterDependencies {
   chatService?: ChatService
   searchIndexInstance?: SearchIndex
   windowDelegate?: WindowDelegate
+  /** 酒馆运行时（tavern.* 通道域、改写往返、状态桥）；可选，缺省时通道不注册。 */
+  tavernRuntime?: TavernRuntime
 }
 
 export interface ServiceRouter {
@@ -339,6 +342,9 @@ export function createServiceRouter(deps: ServiceRouterDependencies): ServiceRou
     }
   }
 
+  // 酒馆运行时：tavern.* 通道域 + 改写往返 + 状态桥；缺 promptStore 时无法判定门禁，直接跳过
+  const tavernRuntime = deps.tavernRuntime ?? (promptStore ? createTavernRuntime({ promptStore, emitEvent: emit }) : undefined)
+
   if (creationRun) {
     creationRun.setCallbacks({
       onDelta: (event) => emit('candidate:delta', event),
@@ -376,6 +382,10 @@ export function createServiceRouter(deps: ServiceRouterDependencies): ServiceRou
   }
 
   // System namespace
+  tavernRuntime?.registerChannels((channel, inputSchema, outputSchema, action) => {
+    // tavern 协议由 tavern-runtime 自校验，router 侧不做 zod 形状约束
+    register(channel, (inputSchema ?? z.any().optional()) as z.ZodType<unknown>, (outputSchema ?? z.any()) as z.ZodType<unknown>, action)
+  })
   register('system.ping', z.any().optional(), z.object({ status: z.string(), version: z.string() }).passthrough(), () => {
     return { status: 'healthy', version: '0.1.0' }
   })
@@ -388,9 +398,15 @@ export function createServiceRouter(deps: ServiceRouterDependencies): ServiceRou
   register('project.open', OpenProjectInputSchema, OpenProjectResultSchema, async (input) => {
     const result = await store.open(input.path)
     if (result.mode === 'read_write') void searchIndex.sync(result.sessionId).catch(() => {})
+    // 会话切换：状态桥推送门禁判定，宿主据此重建/关闭兼容层实例
+    tavernRuntime?.onSessionOpened()
     return result
   })
-  register('project.close', CloseProjectInputSchema, SuccessResultSchema, (input) => store.close(input.sessionId))
+  register('project.close', CloseProjectInputSchema, SuccessResultSchema, (input) => {
+    const result = store.close(input.sessionId)
+    tavernRuntime?.onSessionClosed()
+    return result
+  })
   register('project.saveCopy', SaveCopyInputSchema, SaveCopyResultSchema, (input) => store.saveCopy(input.sessionId, input.destination))
   register('project.listRecent', z.undefined(), ListRecentProjectsResultSchema, () => store.listRecent())
   register('project.chooseAndOpen', z.undefined(), OpenProjectResultSchema.nullable(), async () => {
@@ -532,7 +548,12 @@ export function createServiceRouter(deps: ServiceRouterDependencies): ServiceRou
 
   // Prompt namespace：应用级预设库管理与酒馆预设导入
   register('prompt.getPresetStore', z.undefined(), PromptSettingsStateSchema, () => promptStore.get())
-  register('prompt.savePresetStore', PresetStoreDataSchema, PromptSettingsStateSchema, (input) => promptStore.save(input))
+  register('prompt.savePresetStore', PresetStoreDataSchema, PromptSettingsStateSchema, (input) => {
+    const result = promptStore.save(input)
+    // 预设库（激活预设/门禁状态）变化会改变兼容层的生存条件，状态桥随之推送
+    tavernRuntime?.onGateChanged()
+    return result
+  })
   // 与 AI 转换路径（PresetConversionInputSchema）保持同样的 32MiB 上限，防止超大字符串打爆内存
   register('prompt.parseTavernFile', z.string().min(1).max(32 * 1024 * 1024), NovelPromptPresetSchema, (input) => Promise.resolve(parseTavernPreset(input)))
   register('prompt.inspectPresetConversion', PresetConversionInputSchema, PresetConversionInspectionSchema, (input) => {

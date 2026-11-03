@@ -1,0 +1,262 @@
+/**
+ * src/shim/kernel/index.ts
+ *
+ * 酒馆运行时兼容层内核（环境无关核心）。宿主（兼容层页面或 Node 测试）只提供
+ * TavernShimBridge（与 sidecar 的请求/推送通道）与可选的 ScriptHost / $ 实例，
+ * 内核拥有其余全部酒馆语义：ctx 字段面、正则族结构、事件总线、远程脚本注入、
+ * wire 级改写往返。仿真面依据 docs/tavern-shim-interface.md（接口清单）。
+ *
+ * 密钥隔离边界（既定决策）：内核从 bootstrap 状态起就剥离凭据字段；chatCompletionSettings
+ * 里只允许 provider 元数据（*_model、chat_completion_source）等脚本可见信息。
+ */
+
+import { createEventBus, EVENT_TYPES, type TavernEventBus } from './event-bus.js'
+import { createTavernHelperStub, unimplemented, type ShimDiagnostic } from './stubs.js'
+import { createInternalModules, type InternalModules } from './internal-modules.js'
+import { generateCorrelationId } from '../../shared/platform-bridge/transport.js'
+
+export { EVENT_TYPES } from './event-bus.js'
+export type { TavernEventBus } from './event-bus.js'
+export type { ShimDiagnostic } from './stubs.js'
+export type { InternalModules } from './internal-modules.js'
+
+/** sidecar 状态桥下发的引导状态（tavern.state.get 返回值）。 */
+export interface TavernBootstrapState {
+  executionAllowed: boolean
+  /** 门禁拒绝原因；允许执行时缺省。 */
+  reason?: string
+  preset: { id: string; name: string } | null
+  /** 逐预设确认过的远程脚本 URL 名单（导入侧 collectTavernScripts 枚举）。 */
+  remoteScripts: string[]
+  chatCompletionSettings: Record<string, unknown> | null
+  extensionSettings: Record<string, unknown> | null
+}
+
+export interface TavernShimBridge {
+  invoke(channel: string, payload?: unknown): Promise<unknown>
+  onEvent(channel: string, listener: (payload: unknown) => void): void
+}
+
+/** 页面提供的脚本注入宿主；Node 测试用替身记录注入调用。 */
+export interface ScriptHost {
+  injectInlineScript(id: string, code: string): void
+}
+
+export interface KernelOptions {
+  scriptHost?: ScriptHost
+  /** 完整 jQuery 实例（ADR-0010 决策：stub 不可行）；缺省时 $ 桩抛错。 */
+  $?: unknown
+  /** 与 ST 对齐的 build 期版本号（GET /version 与 displayVersion 的来源）。 */
+  stVersion?: string
+}
+
+export interface TavernContext extends Record<string, unknown> {
+  chatCompletionSettings: Record<string, unknown>
+  eventSource: TavernEventBus
+  eventTypes: typeof EVENT_TYPES
+  extensionSettings: Record<string, unknown>
+  callGenericPopup: (content: unknown, type: number, ...opts: unknown[]) => Promise<number>
+  POPUP_TYPE: { TEXT: 1; CONFIRM: 2; INPUT: 3; DISPLAY: 4; CROP: 5 }
+  t: (key: string, ...args: unknown[]) => string
+  saveSettingsDebounced: () => void
+  uuidv4: () => string
+  main_api: string
+  mainApi: string
+  isMobile: () => boolean
+  chat: unknown[]
+  streamingProcessor: Record<string, unknown>
+  renderExtensionTemplateAsync: (extension: string, template: string) => Promise<string>
+  registerFunctionTool: (...args: unknown[]) => never
+  unregisterFunctionTool: (...args: unknown[]) => never
+  reloadCurrentChat: () => Promise<never>
+  getCurrentChatId: () => never
+}
+
+export interface TavernShimKernel {
+  readonly eventBus: TavernEventBus
+  readonly eventTypes: typeof EVENT_TYPES
+  /** module_imported 通道的语义导出面（构建脚本将其 re-export 为 ./scripts/*.js 模块路径）。 */
+  internalModules: InternalModules
+  boot(): Promise<void>
+  getContext(): TavernContext
+  exposeGlobals(target: Record<string, unknown>): void
+  diagnostics(): readonly ShimDiagnostic[]
+  dispose(): void
+}
+
+// ST 1.18.0 popup.js 的 POPUP_TYPE/POPUP_RESULT 数值已逐值核对（POPUP_TYPE.CONFIRM === 2）。
+const POPUP_TYPE = { TEXT: 1, CONFIRM: 2, INPUT: 3, DISPLAY: 4, CROP: 5 } as const
+const POPUP_RESULT_AFFIRMATIVE = 1
+
+// 凭据字段名黑名单：chatCompletionSettings 进入兼容层前剥离这些字段（无论嵌套深度）。
+const CREDENTIAL_KEY_PATTERN = /(api_key|api_key_.+|^key$|^keys$|_key$|_token$|^token$|^tokens$|_secret$|^secret$|_password$|^password$|^reverse_proxy$)/
+
+/**
+ * 正则扩展编辑器内建模板（inject.js:5651 加载 ('regex', 'editor')）。
+ * 字段名与 ST 内建正则扩展一致，脚本按 name 取值填充与回读。
+ */
+const REGEX_EDITOR_TEMPLATE = `
+<div class="regex_editor">
+  <label>脚本名称 <input name="scriptName" type="text" /></label>
+  <label>查找正则 <textarea name="findRegex"></textarea></label>
+  <label>替换内容 <textarea name="replaceString"></textarea></label>
+  <label>修剪字符串 <input name="trimStrings" type="text" /></label>
+  <label><input name="markdownOnly" type="checkbox" /> 仅作用于显示</label>
+  <label><input name="promptOnly" type="checkbox" /> 仅作用于提示词</label>
+  <label><input name="runOnEdit" type="checkbox" /> 编辑时运行</label>
+  <label><input name="substituteRegex" type="checkbox" /> 替换宏</label>
+  <label>最小深度 <input name="minDepth" type="number" /></label>
+  <label>最大深度 <input name="maxDepth" type="number" /></label>
+</div>
+`
+
+function stripCredentialFields(value: unknown, record: (detail: string) => void, path = ''): unknown {
+  if (Array.isArray(value)) return value.map((item, index) => stripCredentialFields(item, record, `${path}[${index}]`))
+  if (value && typeof value === 'object') {
+    const result: Record<string, unknown> = {}
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      if (CREDENTIAL_KEY_PATTERN.test(key.toLowerCase())) {
+        record(`已剥离凭据字段: ${path ? `${path}.` : ''}${key}`)
+        continue
+      }
+      result[key] = stripCredentialFields(child, record, path ? `${path}.${key}` : key)
+    }
+    return result
+  }
+  return value
+}
+
+export function createTavernShimKernel(bridge: TavernShimBridge, options: KernelOptions = {}): TavernShimKernel {
+  const stVersion = options.stVersion ?? '1.18.0'
+  const diagnostics: ShimDiagnostic[] = []
+  const record: Parameters<typeof unimplemented>[1] = (kind, detail) => {
+    diagnostics.push({ kind, detail, at: Date.now() })
+  }
+
+  const eventBus = createEventBus({ onError: (error) => record('script-warning', `事件监听器异常: ${String(error)}`) })
+
+  let booted = false
+  let currentScriptId: string | null = null
+  let disposed = false
+
+  const chatCompletionSettings: Record<string, unknown> = {}
+  const extensionSettings: Record<string, unknown> = {
+    // §2 正则族结构：全局正则数组与 SPreset 锁定面的骨架，字段形状按接口清单；
+    // 具体内容随引导状态注入。
+    regex: []
+  }
+
+  const context: TavernContext = {
+    chatCompletionSettings,
+    eventSource: eventBus,
+    eventTypes: EVENT_TYPES,
+    extensionSettings,
+    callGenericPopup: async () => POPUP_RESULT_AFFIRMATIVE, // 无头环境统一 AFFIRMATIVE
+    POPUP_TYPE,
+    t: (key) => key, // 无翻译表时返回原文键，与 ST 缺译行为一致
+    saveSettingsDebounced: () => {}, // 兼容层页内设置不持久化，静默吞掉
+    uuidv4: () => generateCorrelationId(),
+    main_api: 'openai',
+    mainApi: 'openai',
+    isMobile: () => false,
+    chat: [],
+    streamingProcessor: {},
+    renderExtensionTemplateAsync: async (extension, template) => {
+      if (extension === 'regex' && template === 'editor') return REGEX_EDITOR_TEMPLATE
+      record('unimplemented-api', `未实现的扩展模板: ${extension}/${template}`)
+      throw new Error(`兼容层未实现该扩展模板: ${extension}/${template}`)
+    },
+    registerFunctionTool: unimplemented('ctx.registerFunctionTool', record),
+    unregisterFunctionTool: unimplemented('ctx.unregisterFunctionTool', record),
+    reloadCurrentChat: async () => unimplemented('ctx.reloadCurrentChat', record)(),
+    getCurrentChatId: unimplemented('ctx.getCurrentChatId', record) as unknown as TavernContext['getCurrentChatId']
+  }
+
+  // wire 级改写往返（主挂点，docs/tavern-shim-interface.md §6）：宿主推送待发请求体，
+  // 内核以同一对象引用发出 CHAT_COMPLETION_SETTINGS_READY，监听器改写完成后原对象回传。
+  bridge.onEvent('tavern:rewrite-request', async (raw) => {
+    const { requestId, payload: wirePayload } = raw as { requestId: string; payload: Record<string, unknown> }
+    if (typeof requestId !== 'string' || !wirePayload) return
+    await eventBus.emit(EVENT_TYPES.CHAT_COMPLETION_SETTINGS_READY, wirePayload)
+    await bridge.invoke('tavern.rewrite.respond', { requestId, payload: wirePayload })
+  })
+
+  const injectApprovedScripts = async (urls: readonly string[]) => {
+    for (const [index, url] of urls.entries()) {
+      if (!options.scriptHost) {
+        record('script-warning', `缺少脚本注入宿主，跳过远程脚本: ${url}`)
+        continue
+      }
+      const response = (await bridge.invoke('tavern.script.fetch', { url })) as { text?: string; error?: string } | undefined
+      if (!response || typeof response.text !== 'string') {
+        record('script-warning', `远程脚本下载失败: ${url} ${response?.error ?? ''}`)
+        continue
+      }
+      options.scriptHost.injectInlineScript(`remote-script-${index}`, response.text)
+    }
+  }
+
+  const reportDiagnostics = async () => {
+    await bridge.invoke('tavern.shim.report', { diagnostics: diagnostics.slice() })
+  }
+
+  const kernel: TavernShimKernel = {
+    eventBus,
+    eventTypes: EVENT_TYPES,
+    internalModules: null as unknown as InternalModules,
+
+    async boot() {
+      if (booted) return
+      booted = true
+      const state = (await bridge.invoke('tavern.state.get')) as TavernBootstrapState | undefined
+      if (!state || typeof state !== 'object') {
+        record('boot', '引导状态缺失：tavern.state.get 未返回有效状态')
+        return
+      }
+      if (!state.executionAllowed) {
+        record('boot', `脚本执行被门禁拒绝: ${state.reason ?? '未确认'}`)
+        await reportDiagnostics()
+        return
+      }
+      const strippedSettings = stripCredentialFields(state.chatCompletionSettings ?? {}, (detail) =>
+        record('credential-stripped', detail)
+      ) as Record<string, unknown>
+      Object.assign(chatCompletionSettings, strippedSettings)
+      Object.assign(extensionSettings, stripCredentialFields(state.extensionSettings ?? {}, (detail) =>
+        record('credential-stripped', detail)
+      ) as Record<string, unknown>)
+      kernel.internalModules = createInternalModules({ chatCompletionSettings, record, stVersion })
+      context.streamingProcessor = kernel.internalModules.streamingProcessor
+      await injectApprovedScripts(state.remoteScripts ?? [])
+      await reportDiagnostics()
+      await eventBus.emit(EVENT_TYPES.APP_READY)
+    },
+
+    getContext: () => {
+      if (disposed) throw new Error('兼容层内核已销毁')
+      return context
+    },
+
+    exposeGlobals(target) {
+      target.SillyTavern = { getContext: () => kernel.getContext() }
+      target.getScriptId = () => currentScriptId
+      target.TavernHelper = { getScriptId: () => currentScriptId, ...createTavernHelperStub(record) }
+      if (options.$ !== undefined) target.$ = options.$
+      target.versionNumber = parseVersionNumber(stVersion)
+    },
+
+    diagnostics: () => diagnostics.slice(),
+
+    dispose() {
+      disposed = true
+    }
+  }
+
+  return kernel
+}
+
+/** window.versionNumber = major*10000+minor*100+patch（inject.js:3243 的版本探测语义）。 */
+function parseVersionNumber(version: string): number {
+  const parts = version.split('.').map((part) => Number.parseInt(part, 10) || 0)
+  return (parts[0] ?? 0) * 10000 + (parts[1] ?? 0) * 100 + (parts[2] ?? 0)
+}

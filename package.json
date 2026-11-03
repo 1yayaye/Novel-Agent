@@ -21,6 +21,7 @@
   "dependencies": {
     "@primno/dpapi": "^2.0.1",
     "better-sqlite3": "13.0.3",
+    "jquery": "3.7.1",
     "sqlite-vec": "0.1.9"
   },
   "devDependencies": {
@@ -32,6 +33,7 @@
     "@tailwindcss/vite": "^4.3.3",
     "@testing-library/react": "^16.3.3",
     "@types/better-sqlite3": "7.6.13",
+    "@types/jquery": "3.5.32",
     "@types/node": "22.17.2",
     "@types/react": "19.2.2",
     "@types/react-dom": "19.2.2",

@@ -37,6 +37,7 @@ public sealed partial class MainWindow : Window
     private bool _browserReady;
     private SidecarSupervisor? _sidecar;
     private IpcBridge? _ipcBridge;
+    private ShimHost? _shimHost;
 
     public MainWindow(string? initialProjectPath = null)
     {
@@ -119,8 +120,11 @@ public sealed partial class MainWindow : Window
             bool sidecarStarted = _sidecar.Start();
             Debug.WriteLine($"[MainWindow] Sidecar started: {sidecarStarted}");
 
-            // 3. Mount IPC Bridge
-            _ipcBridge = new IpcBridge(this, Browser.CoreWebView2, _sidecar);
+            // 3. Mount IPC Bridge + hidden shim layer
+            // 仿真层生命周期由 sidecar 状态桥的 tavern:gate 推送驱动（IpcBridge 转交），
+            // 激活预设含启用脚本且已确认时创建常驻实例，切换/关闭会话时销毁。
+            _shimHost = new ShimHost(RootGrid, DispatcherQueue);
+            _ipcBridge = new IpcBridge(this, Browser.CoreWebView2, _sidecar, _shimHost, environment);
             Browser.CoreWebView2.NavigationCompleted += (_, _) =>
             {
                 _browserReady = true;
@@ -209,6 +213,11 @@ public sealed partial class MainWindow : Window
 
     private async void OnWindowClosed(object sender, WindowEventArgs e)
     {
+        if (_shimHost != null)
+        {
+            _shimHost.Stop();
+            _shimHost = null;
+        }
         if (_sidecar != null)
         {
             await _sidecar.StopAsync();

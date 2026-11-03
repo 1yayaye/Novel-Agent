@@ -16,28 +16,45 @@ namespace NovelAgent.WinUI;
 /// Bridges IPC messages between WebView2, the WinUI 3 native host, and the Node.js Sidecar.
 /// Handles window controls and file pickers natively, translating between the WebView2 wire protocol
 /// and JSON-RPC 2.0 for the Node.js Sidecar.
+/// 两个消息来源 webview：渲染层（novel-agent）与隐藏的兼容层仿真层（tavern-shim）。
+/// 请求按来源 webview 标记路由，响应回传给发起方；sidecar 推送里 tavern:* 前缀
+/// 属兼容层状态桥，只投递给兼容层 webview，其余仍回渲染层。
 /// </summary>
 public sealed class IpcBridge
 {
+    private enum MessageSource { Renderer, Shim }
+
     private readonly Window _window;
     private readonly CoreWebView2 _coreWebView2;
     private readonly SidecarSupervisor _sidecar;
+    private readonly ShimHost _shimHost;
+    private readonly CoreWebView2Environment _environment;
     private readonly DispatcherQueue _dispatcherQueue;
     private readonly IntPtr _hwnd;
     private bool? _lastIsMaximized;
+    // 请求 id → 发起 webview：sidecar 响应异步返回，须按来源回传
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CoreWebView2> _responseTargets = new();
 
-    public IpcBridge(Window window, CoreWebView2 coreWebView2, SidecarSupervisor sidecar)
+    public IpcBridge(Window window, CoreWebView2 coreWebView2, SidecarSupervisor sidecar, ShimHost shimHost, CoreWebView2Environment environment)
     {
         _window = window;
         _coreWebView2 = coreWebView2;
         _sidecar = sidecar;
+        _shimHost = shimHost;
+        _environment = environment;
         _dispatcherQueue = window.DispatcherQueue;
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
 
-        _coreWebView2.WebMessageReceived += OnWebMessageReceived;
+        _coreWebView2.WebMessageReceived += (_, e) => OnWebMessageReceived(MessageSource.Renderer, coreWebView2, e);
+        _shimHost.WebViewCreated += AttachShimWebView;
         _sidecar.MessageReceived += OnSidecarMessageReceived;
 
         _window.AppWindow.Changed += OnAppWindowChanged;
+    }
+
+    private void AttachShimWebView(CoreWebView2 shimWebView)
+    {
+        shimWebView.WebMessageReceived += (_, e) => OnWebMessageReceived(MessageSource.Shim, shimWebView, e);
     }
 
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
@@ -66,7 +83,7 @@ public sealed class IpcBridge
             {
                 string channel = node["params"]?["channel"]?.ToString() ?? "";
                 var payload = node["params"]?["payload"]?.DeepClone();
-                PostPushEvent(channel, payload);
+                RoutePushEvent(channel, payload);
                 return;
             }
 
@@ -97,7 +114,27 @@ public sealed class IpcBridge
         }
     }
 
-    private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    /// <summary>sidecar 推送路由：tavern:* 属兼容层状态桥，其余回渲染层；tavern:gate 同时驱动仿真层生命周期。</summary>
+    private void RoutePushEvent(string channel, JsonNode? payload)
+    {
+        if (channel.StartsWith("tavern:", StringComparison.Ordinal))
+        {
+            if (channel == "tavern:gate")
+            {
+                bool allowed = payload?["allowed"]?.GetValue<bool>() ?? false;
+                if (allowed) _shimHost.Start(_environment);
+                else _shimHost.Stop();
+            }
+
+            var shimWebView = _shimHost.CoreWebView2;
+            if (shimWebView != null) PostPushEvent(shimWebView, channel, payload);
+            return;
+        }
+
+        PostPushEvent(_coreWebView2, channel, payload);
+    }
+
+    private async void OnWebMessageReceived(MessageSource source, CoreWebView2 senderWebView, CoreWebView2WebMessageReceivedEventArgs e)
     {
         string rawJson = e.WebMessageAsJson;
         string requestId = TryGetRequestId(rawJson);
@@ -106,7 +143,7 @@ public sealed class IpcBridge
             var node = JsonNode.Parse(rawJson)?.AsObject();
             if (node == null)
             {
-                SendRpcErrorResponse(requestId, "INVALID_REQUEST", "RPC request must be a JSON object.");
+                SendRpcErrorResponse(senderWebView, requestId, "INVALID_REQUEST", "RPC request must be a JSON object.");
                 return;
             }
 
@@ -122,9 +159,12 @@ public sealed class IpcBridge
 
             if (string.IsNullOrEmpty(channel))
             {
-                SendRpcErrorResponse(id, "INVALID_REQUEST", "Missing channel in RPC request.");
+                SendRpcErrorResponse(senderWebView, id, "INVALID_REQUEST", "Missing channel in RPC request.");
                 return;
             }
+
+            // 按来源标记请求：sidecar 响应据此回传到发起 webview
+            _responseTargets[id] = senderWebView;
 
             // Native window controls
             if (channel.StartsWith("window.", StringComparison.OrdinalIgnoreCase))
@@ -168,12 +208,12 @@ public sealed class IpcBridge
         {
             // sidecar 未就绪/已退出等可预期的生命周期问题：把原因直接告诉界面，而不是笼统的转发失败
             Debug.WriteLine($"[IpcBridge] Sidecar unavailable: {ex.Message}");
-            SendRpcErrorResponse(requestId, "SIDECAR_NOT_READY", ex.Message);
+            SendRpcErrorResponse(senderWebView, requestId, "SIDECAR_NOT_READY", ex.Message);
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"[IpcBridge] Exception handling web message: {ex}");
-            SendRpcErrorResponse(requestId, "IPC_ERROR", "Unable to process RPC request.");
+            SendRpcErrorResponse(senderWebView, requestId, "IPC_ERROR", "Unable to process RPC request.");
         }
     }
 
@@ -455,7 +495,9 @@ public sealed class IpcBridge
         PostPushEvent("project:open-path", JsonValue.Create(projectPath));
     }
 
-    private void PostPushEvent(string channel, JsonNode? payload)
+    private void PostPushEvent(string channel, JsonNode? payload) => PostPushEvent(_coreWebView2, channel, payload);
+
+    private void PostPushEvent(CoreWebView2 target, string channel, JsonNode? payload)
     {
         var ev = new JsonObject
         {
@@ -463,10 +505,12 @@ public sealed class IpcBridge
             ["channel"] = channel,
             ["payload"] = payload
         };
-        PostWebMessage(ev.ToJsonString());
+        PostWebMessage(target, ev.ToJsonString());
     }
 
-    private void SendRpcSuccessResponse(string id, JsonNode? value)
+    private void SendRpcSuccessResponse(string id, JsonNode? value) => SendRpcSuccessResponse(ResolveResponseTarget(id), id, value);
+
+    private void SendRpcSuccessResponse(CoreWebView2 target, string id, JsonNode? value)
     {
         var response = new JsonObject
         {
@@ -475,10 +519,13 @@ public sealed class IpcBridge
             ["ok"] = true,
             ["value"] = value
         };
-        PostWebMessage(response.ToJsonString());
+        PostWebMessage(target, response.ToJsonString());
+        _responseTargets.TryRemove(id, out _);
     }
 
-    private void SendRpcErrorResponse(string id, string code, string message)
+    private void SendRpcErrorResponse(string id, string code, string message) => SendRpcErrorResponse(ResolveResponseTarget(id), id, code, message);
+
+    private void SendRpcErrorResponse(CoreWebView2 target, string id, string code, string message)
     {
         var response = new JsonObject
         {
@@ -491,16 +538,22 @@ public sealed class IpcBridge
                 ["message"] = message
             }
         };
-        PostWebMessage(response.ToJsonString());
+        PostWebMessage(target, response.ToJsonString());
+        _responseTargets.TryRemove(id, out _);
     }
 
-    private void PostWebMessage(string json)
+    private CoreWebView2 ResolveResponseTarget(string id)
+    {
+        return _responseTargets.TryGetValue(id, out var target) ? target : _coreWebView2;
+    }
+
+    private void PostWebMessage(CoreWebView2 target, string json)
     {
         _dispatcherQueue.TryEnqueue(() =>
         {
             try
             {
-                _coreWebView2.PostWebMessageAsJson(json);
+                target.PostWebMessageAsJson(json);
             }
             catch (Exception ex)
             {
