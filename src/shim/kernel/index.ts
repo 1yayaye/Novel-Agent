@@ -205,7 +205,11 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
     await bridge.invoke('tavern.rewrite.respond', { requestId, payload: responded })
   })
 
-  /**
+  // 拉取失败的远程脚本清单：保留到成功注入为止——宿主可推送 tavern:retry-scripts 触发重试，
+  // 避免「拉取失败即静默失去预设行为」。
+  const failedRemoteScripts = new Set<string>()
+
+/**
    * 内核侧页面 fetch 基座（脚本包装之下的原始实现）：
    * - /version → 版本探测（inject.js:3241）；
    * - /api/backends/chat-completions/generate → 接住 JSON 请求体并回以良性空应答；
@@ -243,10 +247,12 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
       }
       const response = (await bridge.invoke('tavern.script.fetch', { url })) as { text?: string; error?: string } | undefined
       if (!response || typeof response.text !== 'string') {
-        record('script-warning', `远程脚本下载失败: ${url} ${response?.error ?? ''}`)
+        failedRemoteScripts.add(url)
+        record('script-fetch-failed', `远程脚本拉取失败: ${url} — ${response?.error ?? 'sidecar 无响应'}；预设携带的脚本行为未生效，可在日志面板重试拉取`)
         continue
       }
       options.scriptHost.injectInlineScript(`remote-script-${index}`, response.text)
+      failedRemoteScripts.delete(url)
     }
   }
 
@@ -269,6 +275,14 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
   const reportDiagnostics = async () => {
     await bridge.invoke('tavern.shim.report', { diagnostics: diagnostics.slice() })
   }
+
+  // 重试路径（票据 T6）：宿主（日志面板 → tavern.script.retry → tavern:retry-scripts 推送）
+  // 触发后只重拉失败脚本，重试结果重新上报诊断，sidecar 据此刷新面板。
+  bridge.onEvent('tavern:retry-scripts', async () => {
+    if (!booted || failedRemoteScripts.size === 0) return
+    await injectApprovedScripts([...failedRemoteScripts])
+    await reportDiagnostics()
+  })
 
   const kernel: TavernShimKernel = {
     eventBus,

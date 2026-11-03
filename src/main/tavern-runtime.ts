@@ -26,6 +26,11 @@ export interface TavernRuntimeDeps {
   timeoutMs?: number
   /** 远程脚本文本下载器；缺省用全局 fetch。 */
   fetchRemoteScript?: (url: string) => Promise<string>
+  /**
+   * 诊断接收端（票据 T6）：兼容层上报的未实现 API / 拉取失败 / 超时告警经此落盘并
+   * 推送日志面板；窄接口，本模块不依赖 DiagnosticsService 全量。
+   */
+  diagnostics?: { recordShimDiagnostics(entries: readonly unknown[]): void }
 }
 
 export type ChannelRegistrar = (
@@ -59,7 +64,7 @@ const MAX_REMOTE_SCRIPT_BYTES = 2 * 1024 * 1024
 /** 超时/销毁/会话关闭时替答的哨兵载荷；真实请求体不可能等于它。 */
 const SETTLED_PAYLOAD = Symbol('tavern-rewrite-settled')
 
-export const TAVERN_CHANNELS = ['tavern.state.get', 'tavern.script.fetch', 'tavern.rewrite.respond', 'tavern.shim.report'] as const
+export const TAVERN_CHANNELS = ['tavern.state.get', 'tavern.script.fetch', 'tavern.rewrite.respond', 'tavern.shim.report', 'tavern.script.retry'] as const
 
 export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
   const timeoutMs = deps.timeoutMs ?? DEFAULT_REWRITE_TIMEOUT_MS
@@ -149,7 +154,7 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
         if (text.length > MAX_REMOTE_SCRIPT_BYTES) return { error: `远程脚本超过大小上限（${MAX_REMOTE_SCRIPT_BYTES} 字节）` }
         return { text }
       } catch (error) {
-        return { error: `远程脚本下载失败: ${(error as Error)?.message ?? String(error)}` }
+        return { error: `远程脚本下载失败: ${url} — ${(error as Error)?.message ?? String(error)}` }
       }
     },
     'tavern.rewrite.respond': (input) => {
@@ -163,7 +168,15 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
     },
     'tavern.shim.report': (input) => {
       const diagnostics = (input as { diagnostics?: unknown[] } | null)?.diagnostics
-      if (Array.isArray(diagnostics)) shimReport = diagnostics
+      if (Array.isArray(diagnostics)) {
+        shimReport = diagnostics
+        deps.diagnostics?.recordShimDiagnostics(diagnostics)
+      }
+      return { ok: true }
+    },
+    // 重试路径：日志面板发起，向兼容层页推送 tavern:retry-scripts；内核只重拉失败脚本
+    'tavern.script.retry': () => {
+      push('tavern:retry-scripts', {})
       return { ok: true }
     }
   }
@@ -197,7 +210,10 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
       const result = await new Promise<{ payload: unknown; warnings: string[] }>((resolve) => {
         const timer = setTimeout(() => {
           pendingRewrites.delete(requestId)
-          resolve({ payload: SETTLED_PAYLOAD, warnings: [`兼容层脚本改写超时（${timeoutMs} 毫秒），请求已照发`] })
+          const warning = `兼容层脚本改写超时（${timeoutMs} 毫秒），请求已照发`
+          // 超时告警同时落诊断链路（票据 T6）：网关返回值之外，日志面板同样可见
+          deps.diagnostics?.recordShimDiagnostics([{ kind: 'rewrite-timeout', detail: warning, at: Date.now() }])
+          resolve({ payload: SETTLED_PAYLOAD, warnings: [warning] })
         }, timeoutMs)
         pendingRewrites.set(requestId, { resolve, timer })
         push('tavern:rewrite-request', { requestId, payload })

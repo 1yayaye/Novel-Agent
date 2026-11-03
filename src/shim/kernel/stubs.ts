@@ -3,13 +3,14 @@
  *
  * 兼容层未实现 API 的桩工厂。既定决策：未实现 API 抛错并落诊断——脚本调用缺口时
  * 立刻得到明确失败与诊断记录，而不是拿到伪造数据静默走偏。
+ *
+ * ShimDiagnostic 的形状（kind 联合）由 src/shared/contracts/system.ts 的
+ * ShimDiagnosticSchema 唯一拥有：sidecar 落盘与渲染层展示共用同一 schema，内核只是生产者。
  */
 
-export interface ShimDiagnostic {
-  kind: 'unimplemented-api' | 'script-warning' | 'credential-stripped' | 'boot'
-  detail: string
-  at: number
-}
+import type { ShimDiagnostic } from '../../shared/contracts/system.js'
+
+export type { ShimDiagnostic }
 
 export type DiagnosticRecorder = (kind: ShimDiagnostic['kind'], detail: string) => void
 

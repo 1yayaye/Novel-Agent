@@ -88,6 +88,7 @@ import {
   ResetInstructionPresetsInputSchema,
   ListKnowledgeEntriesInputSchema,
   ListModelLogsResultSchema,
+  ListShimDiagnosticsResultSchema,
   ListRecentProjectsResultSchema,
   ListReportsInputSchema,
   ListSnapshotsInputSchema,
@@ -345,9 +346,8 @@ export function createServiceRouter(deps: ServiceRouterDependencies): ServiceRou
   // 酒馆运行时：tavern.* 通道域 + 改写往返 + 状态桥；缺 promptStore 时无法判定门禁，直接跳过。
   // 运行时可以由 sidecar 预先创建（网关构造期需要同一个实例作改写协作对象），推送统一经
   // onPush 订阅转进本路由的事件总线。
-  const tavernRuntime = deps.tavernRuntime ?? (promptStore ? createTavernRuntime({ promptStore }) : undefined)
+  const tavernRuntime = deps.tavernRuntime ?? (promptStore ? createTavernRuntime({ promptStore, diagnostics }) : undefined)
   tavernRuntime?.onPush((channel, payload) => emit(channel, payload))
-
   if (creationRun) {
     creationRun.setCallbacks({
       onDelta: (event) => emit('candidate:delta', event),
@@ -363,6 +363,7 @@ export function createServiceRouter(deps: ServiceRouterDependencies): ServiceRou
   }
   analysisRunner?.setCallbacks({ onProgress: (event) => emit('task:progress', event) })
   diagnostics?.setModelLogListener((summary) => emit('diagnostics:model-log', summary))
+  diagnostics?.setShimLogListener((entry) => emit('diagnostics:shim-log', entry))
 
   type HandlerFn = (payload: unknown) => Promise<{ ok: true; value: unknown } | { ok: false; error: unknown }>
   const methods = new Map<string, HandlerFn>()
@@ -655,6 +656,14 @@ export function createServiceRouter(deps: ServiceRouterDependencies): ServiceRou
   register('diagnostics.clearModelLogs', z.undefined(), SuccessResultSchema, () => {
     if (!diagnostics) return { success: true }
     return diagnostics.clearModelLogs()
+  })
+  register('diagnostics.getShimDiagnostics', z.undefined(), ListShimDiagnosticsResultSchema, () => {
+    if (!diagnostics) return { entries: [] }
+    return { entries: diagnostics.getShimDiagnostics() }
+  })
+  register('diagnostics.clearShimDiagnostics', z.undefined(), SuccessResultSchema, () => {
+    if (!diagnostics) return { success: true }
+    return diagnostics.clearShimDiagnostics()
   })
 
   // Analysis namespace

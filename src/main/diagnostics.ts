@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { ProjectErrorCodeSchema } from '../shared/contracts/system'
 import type { LogStateResult, SuccessResult } from '../shared/project'
-import type { ModelLogEntry, ModelLogResponse, ModelLogSummary } from '../shared/contracts/system'
+import type { ModelLogEntry, ModelLogResponse, ModelLogSummary, ShimDiagnostic } from '../shared/contracts/system'
 
 export interface TaskLogEvent {
   taskId?: string
@@ -31,6 +31,8 @@ export interface ModelLogRequestInput {
 // 内存环形缓冲与落盘共用同一上限：超出后淘汰最旧条目；落盘总量再受 32MB 硬顶约束。
 const MODEL_LOG_CAPACITY = 60
 const MODEL_LOG_FILE_MAX_BYTES = 32 * 1024 * 1024
+// 兼容层诊断（shim-log.jsonl）：低频事件流，条数上限即可，无需字节数剪枝。
+const SHIM_LOG_CAPACITY = 100
 
 export class DiagnosticsService {
   private detailedLoggingEnabled = false
@@ -41,6 +43,10 @@ export class DiagnosticsService {
   private modelLogBuffer: ModelLogEntry[] = []
   private modelLogLoaded = false
   private modelLogListener?: (summary: ModelLogSummary) => void
+  private readonly shimLogPath: string
+  private shimLogBuffer: ShimDiagnostic[] = []
+  private shimLogLoaded = false
+  private shimLogListener?: (entry: ShimDiagnostic) => void
 
   constructor(private readonly dataPath: string) {
     this.baseLogsDir = join(dataPath, 'logs')
@@ -48,6 +54,7 @@ export class DiagnosticsService {
     this.currentSessionId = `session-${Date.now()}-${randomUUID().slice(0, 6)}`
     this.sessionLogDir = join(this.baseLogsDir, this.currentSessionId)
     this.modelLogPath = join(this.baseLogsDir, 'model-log.jsonl')
+    this.shimLogPath = join(this.baseLogsDir, 'shim-log.jsonl')
     this.cleanLeftoverSessions()
   }
 
@@ -212,6 +219,76 @@ export class DiagnosticsService {
 
   setModelLogListener(listener: (summary: ModelLogSummary) => void): void {
     this.modelLogListener = listener
+  }
+
+  // 兼容层诊断：酒馆运行时兼容层页上报的事件（未实现 API、脚本拉取失败、超时告警等）。
+  // 与模型通信日志同一形态——内存环形缓冲 + jsonl 落盘，重启后可查。
+  recordShimDiagnostics(entries: readonly ShimDiagnostic[]): void {
+    this.ensureShimLogLoaded()
+    for (const entry of entries) {
+      if (!entry || typeof entry !== 'object' || typeof entry.kind !== 'string' || typeof entry.detail !== 'string') continue
+      const normalized: ShimDiagnostic = { kind: entry.kind, detail: entry.detail, at: typeof entry.at === 'number' ? entry.at : Date.now() }
+      this.shimLogBuffer.push(normalized)
+      if (this.shimLogBuffer.length > SHIM_LOG_CAPACITY) this.shimLogBuffer.shift()
+      this.appendShimLogLine(normalized)
+      this.notifyShimLogListener(normalized)
+    }
+  }
+
+  getShimDiagnostics(): ShimDiagnostic[] {
+    this.ensureShimLogLoaded()
+    return [...this.shimLogBuffer]
+  }
+
+  clearShimDiagnostics(): SuccessResult {
+    this.shimLogBuffer = []
+    try {
+      if (existsSync(this.shimLogPath)) unlinkSync(this.shimLogPath)
+    } catch {}
+    return { success: true }
+  }
+
+  setShimLogListener(listener: (entry: ShimDiagnostic) => void): void {
+    this.shimLogListener = listener
+  }
+
+  private notifyShimLogListener(entry: ShimDiagnostic): void {
+    if (!this.shimLogListener) return
+    try {
+      this.shimLogListener(entry)
+    } catch {}
+  }
+
+  private appendShimLogLine(entry: ShimDiagnostic): void {
+    try {
+      appendFileSync(this.shimLogPath, `${JSON.stringify(entry)}\n`, 'utf8')
+    } catch {}
+  }
+
+  // 惰性加载：从 jsonl 还原历史条目，超出上限时从最旧一端剪枝并重写文件。
+  private ensureShimLogLoaded(): void {
+    if (this.shimLogLoaded) return
+    this.shimLogLoaded = true
+    try {
+      if (!existsSync(this.shimLogPath)) return
+      const entries: ShimDiagnostic[] = []
+      for (const line of readFileSync(this.shimLogPath, 'utf8').split('\n')) {
+        if (!line.trim()) continue
+        try {
+          const record = JSON.parse(line) as ShimDiagnostic
+          if (record && typeof record === 'object' && typeof record.kind === 'string' && typeof record.detail === 'string') {
+            entries.push(record)
+          }
+        } catch {}
+      }
+      if (entries.length > SHIM_LOG_CAPACITY) {
+        entries.splice(0, entries.length - SHIM_LOG_CAPACITY)
+        try {
+          writeFileSync(this.shimLogPath, entries.map((entry) => JSON.stringify(entry)).join('\n') + '\n', 'utf8')
+        } catch {}
+      }
+      this.shimLogBuffer = entries
+    } catch {}
   }
 
   redactHeaders(headers: Record<string, string>): Record<string, string> {

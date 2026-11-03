@@ -315,3 +315,18 @@ export const ListModelLogsResultSchema = z.object({
 export type ListModelLogsResult = z.infer<typeof ListModelLogsResultSchema>
 
 export const GetModelLogInputSchema = z.object({ id: z.string() })
+
+// 兼容层诊断（票据 T6）：酒馆运行时兼容层页上报的运行事件。kind 与
+// src/shim/kernel/stubs.ts 的 ShimDiagnostic 联合类型保持一致（schema 为唯一事实来源）。
+export const ShimDiagnosticSchema = z.object({
+  kind: z.enum(['unimplemented-api', 'script-warning', 'script-fetch-failed', 'credential-stripped', 'boot', 'rewrite-timeout']),
+  detail: z.string(),
+  at: z.number()
+})
+export type ShimDiagnostic = z.infer<typeof ShimDiagnosticSchema>
+
+export const ListShimDiagnosticsResultSchema = z.object({
+  entries: z.array(ShimDiagnosticSchema)
+})
+export type ListShimDiagnosticsResult = z.infer<typeof ListShimDiagnosticsResultSchema>
+
