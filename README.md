@@ -12,6 +12,7 @@
 - 任务控制与分析导出：支持暂停、恢复、失败步骤重试，以及当前 schema 项目的全书总结、文风样本和章节正文导出
 - 差异审阅：字符级对比，按段勾选合并，版本冲突时拒绝覆盖
 - 模型通信日志：完整记录每次 chat completions 的请求体与返回（含工具调用、Token 用量与时延），本地保留最近 60 条，重启后可查
+- 酒馆预设导入：静态转换与直通路径并存；携带脚本的预设经脚本执行门禁逐预设确认后，由酒馆运行时兼容层按酒馆原生语义执行（ADR-0010）
 - 温润拿铁视觉系统：针对小说作者量身打造的卡片叙事流（Warm Latte），14px 圆角书房质感，内置明亮纸张、羊皮手稿、夜幕写作三套主题
 - 交互分层与 Action Dock：底部悬浮胶囊工具坞（大纲速查/人物卡/一键润色/字数环），右侧无干扰滑入式抽屉（故事节拍、大纲、知识库、后台任务）
 
@@ -71,7 +72,9 @@ pnpm verify             # 发布前全量检查
 - [0006 视觉设计语言与领域切片重塑 (温润拿铁与故事节拍流)](docs/adr/0006-visual-direction-and-renderer-reconstruction.md)
 - [0007 以完整明月流程实现全书剧情提取](docs/adr/0007-mingyue-book-summary.md)
 - [0008 移除 Electron 宿主，只保留 WinUI 宿主](docs/adr/0008-remove-electron-host.md)
+- [0008 预设工具调用从声明推断](docs/adr/0008-preset-tool-calling-from-declaration.md)
 - [0009 连接凭据改用 Windows DPAPI 加密](docs/adr/0009-dpapi-credential-encryption.md)
+- [0010 酒馆运行时兼容层——运行时仿真路线](docs/adr/0010-tavern-shim-runtime.md)
 
 
 ## 许可证

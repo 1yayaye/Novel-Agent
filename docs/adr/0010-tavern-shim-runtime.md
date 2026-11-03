@@ -1,6 +1,6 @@
 # ADR-0010：酒馆运行时兼容层（Tavern Shim）——运行时仿真路线
 
-状态：草稿（T1 侦察结论支撑，实现票据待细化）。
+状态：已采纳（实现票据 T1–T8 完成，golden 全量验证见下）。
 
 SPreset 等预设携带引导脚本（约 1KB，注册 `SillyTavern.extensionSettings.regexBinding_scriptId` 后注入远程 `inject.js`，283KB / 6,638 行）。该脚本不是数据，而是程序：它改写预设条目、包装 PromptManager、覆写 `fetch`、重组编译后的 prompt、注册函数工具。静态翻译脚本到本项目内部表示意味着持续追着第三方脚本语义跑；本 ADR 选择让脚本按酒馆原生语义在仿真环境里执行（GLOSSARY「酒馆运行时兼容层」「直通路径」）。
 
@@ -37,3 +37,12 @@ shim 仿真酒馆页面运行环境——`SillyTavern.getContext()`、`eventSour
 - shim 的验收标准是接口清单（`docs/tavern-shim-interface.md`）逐项可通过：ctx 字段面、事件载荷与顺序、`events` 可变数组语义、`module_imported` 通道、`/version` 端点、正则扩展编辑器模板、fetch 覆写与 `Response.clone/json`。
 - 风险：`inject.js` 面向 ST 1.13.x 写成（`versionNumber >= 11305` 分支、`/version` 探测，inject.js:3241–3249），本项目以 1.18.0 语义为基准仿真，分支差异（旧版 UI 路径、`oldST`）需在实现票确认走 ≥11305 路径即可覆盖。
 - 静态转换路径与直通路径并存（GLOSSARY），含启用脚本的预设走直通，其余维持现状。
+
+## golden 全量与已核实的边界（T8）
+
+五个真实预设（Meowssiah 1.9.12、狐神抚·毓忻 V19.7.3、Izumi 1002、Kemini Dramatron v3.1、智脑-Z 10.1）逐一走直通路径（`tests/tavern-shim-golden-*.test.ts`，共用测试台 `tests/tavern-shim-golden-harness.ts`）：真实服务栈 + 兼容层在环 + 本地端点抓包，断言启用块内容按 ADR-0008 直通出网请求且生成完成。据此定案的行为边界：
+
+- **UI 型脚本「UI 不可用」**：悬浮窗（Izumi、玄狐）与配置向导（Kemini）在无头兼容层不渲染界面——脚本各自降级存活（触未实现 API 后进 standalone 模式、探测不到可用 TavernHelper API 后自行休眠）。golden 只承诺其存在不破坏生成路径，不承诺还原其 UI。
+- **remoteScripts 是公示清单而非可执行清单**：脚本内容里枚举出的 URL 含资源引用与示例噪声（动图、搜索端点、CDN、`w3.org` SVG 串等）；拉取失败落兼容层诊断并可经日志面板重试，不静默、不必然执行。仅 `https` 目标可拉取。
+- **多脚本共享作用域**：预设多个引导脚本在同一页面全局作用域按序注入（内核约定 `currentScriptId` 指向最近注入的引导脚本），jQuery ready 里延迟登记的正则绑定锁定面取得的是最后注入脚本身份；酒馆每脚本独立 iframe 的语义不在无头仿真面内复刻。
+- **无脚本预设零涉入**：不带门禁字段，兼容层按门禁拒绝语义空转，生成路径完全不经脚本机制。
