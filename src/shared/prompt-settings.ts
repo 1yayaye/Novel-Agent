@@ -60,6 +60,20 @@ export type PresetTavernScript = z.infer<typeof PresetTavernScriptSchema>
 export const PresetRegexScriptSchema = z.record(z.string(), z.unknown())
 export type PresetRegexScript = z.infer<typeof PresetRegexScriptSchema>
 
+/**
+ * 预设采样参数（票据 T5 采样参数直通）：静态导入从 ST 预设设置键
+ * （temp_openai → temperature、top_p_openai → top_p、openai_max_tokens → max_tokens、
+ * reasoning_effort 原值，取值面为 ST 1.18.0 reasoning_effort_types）读入；
+ * 缺失或全无效时不携带，请求构建按字段逐一取用。
+ */
+export const PresetSamplingSchema = z.object({
+  temperature: z.number().finite().min(0).max(4),
+  top_p: z.number().finite().min(0).max(1),
+  reasoning_effort: z.enum(['auto', 'low', 'medium', 'high', 'min', 'max']),
+  max_tokens: z.number().int().positive()
+}).partial()
+export type PresetSampling = z.infer<typeof PresetSamplingSchema>
+
 export const PresetConversionReportSchema = z.object({
   sourceFingerprint: z.string(),
   fileName: z.string().optional(),
@@ -115,6 +129,8 @@ export const NovelPromptPresetSchema = z.object({
   // 脚本执行门禁（两个新字段仅携带酒馆助手脚本的预设才会有；无脚本预设不带，行为不变）：
   // remoteScripts —— 全部脚本内容中枚举出的远程 URL 清单，公示脚本会从哪里拉取逻辑本体；
   // scriptExecution —— 逐预设确认状态。缺省或 confirmed=false 一律拒绝执行。
+  // 预设采样参数（仅含至少一个有效采样字段的预设才携带）：请求构建时逐字段直通。
+  sampling: PresetSamplingSchema.optional(),
   remoteScripts: z.array(PresetRemoteScriptSchema).optional(),
   scriptExecution: z.object({ confirmed: z.boolean() }).optional(),
   // 直通路径运行时资产（仅携带脚本/正则的预设才有）：启用的引导脚本原文与预设级正则原文，

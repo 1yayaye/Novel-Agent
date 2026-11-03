@@ -13,6 +13,7 @@ import {
 import { ConnectionStore, getFinalEndpointUrl, getModelsEndpointUrl, validateBaseUrl } from './connection-store'
 import type { DiagnosticsService } from './diagnostics'
 import type { ModelLogEntry, ModelLogError } from '../shared/contracts/system'
+import type { PresetSampling } from '../shared/prompt-settings'
 import { ProjectError } from './project-store'
 
 const CONTENT_REQUEST_TIMEOUT_MS = 10 * 60 * 1000
@@ -342,8 +343,43 @@ export class ModelGateway {
   constructor(
     private readonly connectionStore: ConnectionStore,
     private readonly diagnostics?: DiagnosticsService,
-    private readonly rewriteCollaborator?: TavernRewriteCollaborator
+    private readonly rewriteCollaborator?: TavernRewriteCollaborator,
+    /** 活跃预设采样提供者（票据 T5 采样参数直通）：返回静态导入读出的预设采样字段。 */
+    private readonly presetSampling?: () => PresetSampling | null
   ) {}
+
+  /**
+   * 采样字段唯一解析点（两条请求路径与预算断言共用）：显式调用参数 > 活跃预设采样 >
+   * 连接默认。预设 reasoning_effort 的 'auto' 与 ST getReasoningEffort 语义一致地省略
+   * （openai.js:2577 起：auto 交还 provider 默认）。max_tokens 参与输入预算计算，
+   * 必须在 assertRequestAllowed 之前定值。
+   */
+  private resolveSamplingFields(
+    options: Pick<ChatCompletionOptions, 'temperature' | 'maxTokens' | 'reasoningEffort'>,
+    connection: ModelConnectionSummary
+  ): { temperature?: number; topP?: number; reasoningEffort?: string; maxTokens: number } {
+    const sampling = this.presetSampling?.() ?? null
+    const temperature = options.temperature ?? sampling?.temperature
+    const topP = sampling?.top_p
+    const rawEffort = options.reasoningEffort ?? sampling?.reasoning_effort ?? connection.reasoningEffort
+    const reasoningEffort = rawEffort === 'auto' ? undefined : (rawEffort ?? undefined)
+    const maxTokens = options.maxTokens ?? sampling?.max_tokens ?? connection.maxOutputTokens
+    return { temperature, topP, reasoningEffort, maxTokens }
+  }
+
+  /** 解析结果按 wire 字段名落到请求体（capability 缺失的 temperature 不发送）。 */
+  private applySamplingFields(payload: Record<string, unknown>, connection: ModelConnectionSummary, resolved: ReturnType<ModelGateway['resolveSamplingFields']>): void {
+    if (resolved.temperature !== undefined && connection.capabilities.temperature) {
+      payload.temperature = resolved.temperature
+    }
+    if (resolved.topP !== undefined) {
+      payload.top_p = resolved.topP
+    }
+    if (resolved.reasoningEffort) {
+      payload.reasoning_effort = resolved.reasoningEffort
+    }
+    payload.max_tokens = resolved.maxTokens
+  }
 
   /**
    * wire 级挂点（两条请求路径共用）：请求体送兼容层改写往返，改写后的对象继续出网；
@@ -966,14 +1002,14 @@ export class ModelGateway {
     throw new ProjectError('CONNECTION_FAILED', '模型连接失败')
   }
 
-  private assertRequestAllowed(connection: ModelConnectionSummary, options: ChatCompletionOptions): void {
+  private assertRequestAllowed(connection: ModelConnectionSummary, options: ChatCompletionOptions, maxTokens: number): void {
     if (!options.requestBudget) return
     const { connectionId } = options.requestBudget
     if (connectionId !== options.connectionId || connectionId !== connection.id) {
       throw new ProjectError('VALIDATION_ERROR', '冻结请求预算与模型连接不一致')
     }
-    const { contextWindow, safetyMarginRatio, tokenEstimationRatio, maxOutputTokens } = options.requestBudget
-    const inputLimit = contextWindow - (options.maxTokens ?? maxOutputTokens) - Math.floor(contextWindow * safetyMarginRatio)
+    const { contextWindow, safetyMarginRatio, tokenEstimationRatio } = options.requestBudget
+    const inputLimit = contextWindow - maxTokens - Math.floor(contextWindow * safetyMarginRatio)
     const schemaText = options.responseFormat ? JSON.stringify(options.responseFormat.json_schema.schema) : ''
     const toolsText = options.tools ? JSON.stringify(options.tools) : ''
     const estimated = options.messages.reduce((total, message) => total + 4 + Math.ceil(message.content.length * tokenEstimationRatio), 2)
@@ -990,6 +1026,8 @@ export class ModelGateway {
     let attempts = 0
     const maxRetries = 2
     const startTime = Date.now()
+    // 采样字段在预算断言前一次定值（预设 max_tokens 参与输入预算计算）
+    const samplingFields = this.resolveSamplingFields(options, connection)
 
     while (attempts <= maxRetries) {
       if (options.signal?.aborted) {
@@ -999,7 +1037,7 @@ export class ModelGateway {
       let modelLogEntry: ModelLogEntry | undefined
       let httpStatus: number | null = null
       try {
-        this.assertRequestAllowed(connection, options)
+        this.assertRequestAllowed(connection, options, samplingFields.maxTokens)
         const { url } = getFinalEndpointUrl(connection.baseUrl, 'chat')
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
@@ -1014,14 +1052,7 @@ export class ModelGateway {
           messages: options.messages,
           stream: false
         }
-        if (options.temperature !== undefined && connection.capabilities.temperature) {
-          payload.temperature = options.temperature
-        }
-        const reasoningEffort = options.reasoningEffort ?? connection.reasoningEffort
-        if (reasoningEffort) {
-          payload.reasoning_effort = reasoningEffort
-        }
-        payload.max_tokens = options.maxTokens ?? connection.maxOutputTokens
+        this.applySamplingFields(payload, connection, samplingFields)
         if (options.responseFormat) {
           payload.response_format = options.responseFormat
         }
@@ -1183,7 +1214,8 @@ export class ModelGateway {
     options: ChatCompletionOptions,
     attempt: number
   ): Promise<AsyncIterable<ChatStreamChunk>> {
-    this.assertRequestAllowed(connection, options)
+    const samplingFields = this.resolveSamplingFields(options, connection)
+    this.assertRequestAllowed(connection, options, samplingFields.maxTokens)
     // sseGenerator 是普通函数声明（this 非箭头绑定），协作对象经局部量捕获传入
     const rewriteCollaborator = this.rewriteCollaborator
     const { url } = getFinalEndpointUrl(connection.baseUrl, 'chat')
@@ -1204,14 +1236,7 @@ export class ModelGateway {
     if (connection.capabilities.usage) {
       payload.stream_options = { include_usage: true }
     }
-    if (options.temperature !== undefined && connection.capabilities.temperature) {
-      payload.temperature = options.temperature
-    }
-    const reasoningEffort = options.reasoningEffort ?? connection.reasoningEffort
-    if (reasoningEffort) {
-      payload.reasoning_effort = reasoningEffort
-    }
-    payload.max_tokens = options.maxTokens ?? connection.maxOutputTokens
+    this.applySamplingFields(payload, connection, samplingFields)
     if (options.responseFormat) {
       payload.response_format = options.responseFormat
     }

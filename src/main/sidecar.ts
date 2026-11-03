@@ -40,7 +40,8 @@ export function createDefaultSidecarDeps(customDataPath?: string): ServiceRouter
   // 酒馆运行时先于网关创建：网关构造期注入同一实例作改写协作对象（直通路径 wire 级挂点）；
   // 推送出口由 service-router 经 onPush 订阅接走；兼容层诊断经 T6 通道落盘。
   const tavernRuntime = createTavernRuntime({ promptStore, diagnostics })
-  const modelGateway = new ModelGateway(connectionStore, diagnostics, tavernRuntime)
+  // 采样参数直通（票据 T5）：活跃预设静态导入读出的采样字段进请求构建
+  const modelGateway = new ModelGateway(connectionStore, diagnostics, tavernRuntime, () => promptStore.getActivePreset()?.sampling ?? null)
   const searchIndexInstance = new SearchIndex(store, modelGateway, connectionStore)
   const contextAssembler = new ContextAssembler(store, promptStore, searchIndexInstance, connectionStore, modelGateway)
   const candidateService = new CandidateService(store, searchIndexInstance)
