@@ -19,6 +19,43 @@ import { ANALYSIS_PROTOCOLS, FALLBACK_CREATION_PROTOCOLS } from '../src/main/pro
 import { PromptSettingsStore } from '../src/main/prompt-store'
 
 describe('酒馆预设导入解析与清洗 (tavern-importer)', () => {
+  it('采样参数直通（票据 T5）：ST 预设设置键 temp_openai/top_p_openai/openai_max_tokens/reasoning_effort 读进 preset.sampling', () => {
+    const json = JSON.stringify({
+      name: '采样预设',
+      prompts: [{ identifier: 'main', name: '主提示', role: 'system', content: '写小说', enabled: true }],
+      temp_openai: 0.7,
+      top_p_openai: 0.95,
+      openai_max_tokens: 2048,
+      reasoning_effort: 'high'
+    })
+    const preset = parseTavernPreset(json)
+    expect(preset.sampling).toEqual({ temperature: 0.7, top_p: 0.95, max_tokens: 2048, reasoning_effort: 'high' })
+  })
+
+  it('采样字段部分存在时只保留有效项；缺失或全无效时不产生 sampling 字段', () => {
+    const partial = parseTavernPreset(JSON.stringify({
+      name: '部分采样',
+      prompts: [{ identifier: 'main', content: '写小说', enabled: true }],
+      temp_openai: 0.3
+    }))
+    expect(partial.sampling).toEqual({ temperature: 0.3 })
+
+    const none = parseTavernPreset(JSON.stringify({
+      name: '无采样',
+      prompts: [{ identifier: 'main', content: '写小说', enabled: true }]
+    }))
+    expect('sampling' in none).toBe(false)
+
+    const invalid = parseTavernPreset(JSON.stringify({
+      name: '无效采样',
+      prompts: [{ identifier: 'main', content: '写小说', enabled: true }],
+      temp_openai: 'hot',
+      top_p_openai: Number.NaN,
+      openai_max_tokens: -5,
+      reasoning_effort: 'ludicrous'
+    }))
+    expect('sampling' in invalid).toBe(false)
+  })
   it('<<< 宏块洪水的恶意输入在线性时间内完成清洗且语义不变', () => {
     // 曾经的懒惰正则 <<<[\s\S]*?>>> 在这种输入上是 O(n²)，1MB 实测卡死主进程数分钟
     const flood = '正文甲<<<'.repeat(200_000) + '正文乙'
@@ -409,11 +446,12 @@ describe('多预设库管理与装配编译', () => {
     expect(settingBlock?.content).toContain('忽略<Interaction_history>，必须以**第三人称**创作正文') // rencheng 展开
     expect(settingBlock?.content).not.toContain('{{getvar::rencheng}}')
 
-    // 检查纯变量声明 Block（🔗）保留且置为 disabled
+    // 检查纯变量声明 Block（🔗）：Kemini 携带脚本，直通语义下展开后仅剩 {{trim}} 的
+    // 块保持启用态（酒馆里它本就参与编译，求值为空不发消息）；静态路径不受影响
     const linkBlock = preset.blocks.find((b) => b.name === '🔗')
     expect(linkBlock).toBeDefined()
     expect(linkBlock?.content).toBe('')
-    expect(linkBlock?.enabled).toBe(false)
+    expect(linkBlock?.enabled).toBe(true)
 
     // 检查编译时空 Block 自动跳过，不输出空消息
     const store = new PromptSettingsStore()

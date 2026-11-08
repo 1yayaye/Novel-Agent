@@ -187,6 +187,7 @@ import {
   KeywordSearchInput,
   ListBackupsInput,
   ListModelLogsResult,
+  ListShimDiagnosticsResult,
   LogStateResult,
   ModelLogEntry,
   ModelLogSummary,
@@ -197,6 +198,7 @@ import {
   RecentProject,
   RestoreBackupInput,
   SaveCopyResult,
+  ShimDiagnostic,
   SearchResultItem,
   SuccessResult,
   CloseProjectInputSchema,
@@ -331,6 +333,13 @@ export type NovelAgentApi = {
     getModelLog(input: { id: string }): Promise<{ entry: ModelLogEntry | null }>
     clearModelLogs(): Promise<SuccessResult>
     onModelLog(callback: (summary: ModelLogSummary) => void): () => void
+    getShimDiagnostics(): Promise<ListShimDiagnosticsResult>
+    clearShimDiagnostics(): Promise<SuccessResult>
+    onShimLog(callback: (entry: ShimDiagnostic) => void): () => void
+  }
+  tavern: {
+    /** 远程脚本拉取失败后的重试路径（票据 T6）：向兼容层页推送 tavern:retry-scripts。 */
+    retryScriptFetch(): Promise<{ ok: boolean }>
   }
   analysis: {
     exportSummary(input: ExportSummaryInput): Promise<ExportProjectResult | null>

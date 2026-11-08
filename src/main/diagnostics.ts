@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { ProjectErrorCodeSchema } from '../shared/contracts/system'
 import type { LogStateResult, SuccessResult } from '../shared/project'
-import type { ModelLogEntry, ModelLogResponse, ModelLogSummary } from '../shared/contracts/system'
+import type { ModelLogEntry, ModelLogResponse, ModelLogSummary, ShimDiagnostic } from '../shared/contracts/system'
 
 export interface TaskLogEvent {
   taskId?: string
@@ -24,11 +24,15 @@ export interface ModelLogRequestInput {
   attempt: number
   transport: 'stream' | 'non_stream'
   requestPayload: unknown
+  /** 兼容层改写往返的告警（脚本超时照发等）；出网载荷已是照发/改写后的最终体。 */
+  warnings?: string[]
 }
 
 // 内存环形缓冲与落盘共用同一上限：超出后淘汰最旧条目；落盘总量再受 32MB 硬顶约束。
 const MODEL_LOG_CAPACITY = 60
 const MODEL_LOG_FILE_MAX_BYTES = 32 * 1024 * 1024
+// 兼容层诊断（shim-log.jsonl）：低频事件流，条数上限即可，无需字节数剪枝。
+const SHIM_LOG_CAPACITY = 100
 
 export class DiagnosticsService {
   private detailedLoggingEnabled = false
@@ -39,6 +43,10 @@ export class DiagnosticsService {
   private modelLogBuffer: ModelLogEntry[] = []
   private modelLogLoaded = false
   private modelLogListener?: (summary: ModelLogSummary) => void
+  private readonly shimLogPath: string
+  private shimLogBuffer: ShimDiagnostic[] = []
+  private shimLogLoaded = false
+  private shimLogListener?: (entry: ShimDiagnostic) => void
 
   constructor(private readonly dataPath: string) {
     this.baseLogsDir = join(dataPath, 'logs')
@@ -46,6 +54,7 @@ export class DiagnosticsService {
     this.currentSessionId = `session-${Date.now()}-${randomUUID().slice(0, 6)}`
     this.sessionLogDir = join(this.baseLogsDir, this.currentSessionId)
     this.modelLogPath = join(this.baseLogsDir, 'model-log.jsonl')
+    this.shimLogPath = join(this.baseLogsDir, 'shim-log.jsonl')
     this.cleanLeftoverSessions()
   }
 
@@ -122,6 +131,20 @@ export class DiagnosticsService {
     } catch {}
   }
 
+  /** 非致命告警（如兼容层改写超时照发）：events.log 常驻，详细日志开启时同步进会话日志。 */
+  logWarning(source: string, detail: string): void {
+    const logLine = `${JSON.stringify({ timestamp: Date.now(), level: 'warning', source, detail })}\n`
+    try {
+      writeFileSync(join(this.baseLogsDir, 'events.log'), logLine, { flag: 'a', encoding: 'utf8' })
+    } catch {}
+    if (this.detailedLoggingEnabled) {
+      try {
+        mkdirSync(this.sessionLogDir, { recursive: true })
+        writeFileSync(join(this.sessionLogDir, 'session-events.log'), logLine, { flag: 'a', encoding: 'utf8' })
+      } catch {}
+    }
+  }
+
   // 模型通信日志：始终记录每次 chat completions 的请求 payload 与返回原文（有界：内存 60 条 + model-log.jsonl）。
   // 只记请求体不记 headers——Authorization 等密钥只出现在 headers 里，payload 本身无需脱敏（参见 redactHeaders 的过滤规则）。
   recordModelRequest(input: ModelLogRequestInput): ModelLogEntry {
@@ -140,6 +163,7 @@ export class DiagnosticsService {
       attempt: input.attempt,
       transport: input.transport,
       requestPayload: input.requestPayload,
+      ...(input.warnings?.length ? { warnings: input.warnings } : {}),
       response: null
     }
     this.modelLogBuffer.push(entry)
@@ -195,6 +219,76 @@ export class DiagnosticsService {
 
   setModelLogListener(listener: (summary: ModelLogSummary) => void): void {
     this.modelLogListener = listener
+  }
+
+  // 兼容层诊断：酒馆运行时兼容层页上报的事件（未实现 API、脚本拉取失败、超时告警等）。
+  // 与模型通信日志同一形态——内存环形缓冲 + jsonl 落盘，重启后可查。
+  recordShimDiagnostics(entries: readonly ShimDiagnostic[]): void {
+    this.ensureShimLogLoaded()
+    for (const entry of entries) {
+      if (!entry || typeof entry !== 'object' || typeof entry.kind !== 'string' || typeof entry.detail !== 'string') continue
+      const normalized: ShimDiagnostic = { kind: entry.kind, detail: entry.detail, at: typeof entry.at === 'number' ? entry.at : Date.now() }
+      this.shimLogBuffer.push(normalized)
+      if (this.shimLogBuffer.length > SHIM_LOG_CAPACITY) this.shimLogBuffer.shift()
+      this.appendShimLogLine(normalized)
+      this.notifyShimLogListener(normalized)
+    }
+  }
+
+  getShimDiagnostics(): ShimDiagnostic[] {
+    this.ensureShimLogLoaded()
+    return [...this.shimLogBuffer]
+  }
+
+  clearShimDiagnostics(): SuccessResult {
+    this.shimLogBuffer = []
+    try {
+      if (existsSync(this.shimLogPath)) unlinkSync(this.shimLogPath)
+    } catch {}
+    return { success: true }
+  }
+
+  setShimLogListener(listener: (entry: ShimDiagnostic) => void): void {
+    this.shimLogListener = listener
+  }
+
+  private notifyShimLogListener(entry: ShimDiagnostic): void {
+    if (!this.shimLogListener) return
+    try {
+      this.shimLogListener(entry)
+    } catch {}
+  }
+
+  private appendShimLogLine(entry: ShimDiagnostic): void {
+    try {
+      appendFileSync(this.shimLogPath, `${JSON.stringify(entry)}\n`, 'utf8')
+    } catch {}
+  }
+
+  // 惰性加载：从 jsonl 还原历史条目，超出上限时从最旧一端剪枝并重写文件。
+  private ensureShimLogLoaded(): void {
+    if (this.shimLogLoaded) return
+    this.shimLogLoaded = true
+    try {
+      if (!existsSync(this.shimLogPath)) return
+      const entries: ShimDiagnostic[] = []
+      for (const line of readFileSync(this.shimLogPath, 'utf8').split('\n')) {
+        if (!line.trim()) continue
+        try {
+          const record = JSON.parse(line) as ShimDiagnostic
+          if (record && typeof record === 'object' && typeof record.kind === 'string' && typeof record.detail === 'string') {
+            entries.push(record)
+          }
+        } catch {}
+      }
+      if (entries.length > SHIM_LOG_CAPACITY) {
+        entries.splice(0, entries.length - SHIM_LOG_CAPACITY)
+        try {
+          writeFileSync(this.shimLogPath, entries.map((entry) => JSON.stringify(entry)).join('\n') + '\n', 'utf8')
+        } catch {}
+      }
+      this.shimLogBuffer = entries
+    } catch {}
   }
 
   redactHeaders(headers: Record<string, string>): Record<string, string> {

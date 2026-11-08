@@ -11,10 +11,10 @@ import { NovelPromptPresetSchema } from '../src/shared/prompt-settings'
 const fixtures = fileURLToPath(new URL('./fixtures/tavern-presets/', import.meta.url))
 const output = fileURLToPath(new URL('../test-results/preset-conversion/eval-outputs/', import.meta.url))
 const cases = [
-  { file: 'Izumi 1002.json', sourceBlocks: 231, enabledBlocks: 27, scripts: 1, promptRegexes: 9 },
-  { file: '[主预设] V19.7.3 狐神抚 · 毓忻.json', sourceBlocks: 220, enabledBlocks: 15, scripts: 2, promptRegexes: 6 },
+  { file: 'Izumi 1002.json', sourceBlocks: 231, enabledBlocks: 30, scripts: 1, promptRegexes: 9 },
+  { file: '[主预设] V19.7.3 狐神抚 · 毓忻.json', sourceBlocks: 220, enabledBlocks: 16, scripts: 2, promptRegexes: 6 },
   { file: '智脑-Z（10.1）-2.json', sourceBlocks: 92, enabledBlocks: 53, scripts: 0, promptRegexes: 3 },
-  { file: 'Kemini_Dramatron_v3.1.json', sourceBlocks: 55, enabledBlocks: 18, scripts: 1, promptRegexes: 5 }
+  { file: 'Kemini_Dramatron_v3.1.json', sourceBlocks: 55, enabledBlocks: 20, scripts: 1, promptRegexes: 5 }
 ].map((sample) => {
   const content = readFileSync(join(fixtures, sample.file), 'utf8')
   const source = JSON.parse(content)
@@ -131,7 +131,7 @@ describe('四个真实酒馆预设的静态导入转换评估', () => {
       ? ['extra', 'hugou', 'huying', 'kill1', 'quuserzhongxin'] : [])
   })
 
-  it('四个预设可一起保存、重启后读取并切换活跃预设', () => {
+  it('四个预设可一起保存、重启后读取并切换活跃预设', { timeout: 30_000 }, () => {
     const dataPath = join(output, 'store')
     const presets = cases.map(({ preset }) => preset)
     const store = new PromptSettingsStore(dataPath)

@@ -13,6 +13,7 @@ import {
 import { ConnectionStore, getFinalEndpointUrl, getModelsEndpointUrl, validateBaseUrl } from './connection-store'
 import type { DiagnosticsService } from './diagnostics'
 import type { ModelLogEntry, ModelLogError } from '../shared/contracts/system'
+import type { PresetSampling } from '../shared/prompt-settings'
 import { ProjectError } from './project-store'
 
 const CONTENT_REQUEST_TIMEOUT_MS = 10 * 60 * 1000
@@ -40,6 +41,21 @@ function applyToolsToPayload(payload: Record<string, unknown>, options: ChatComp
 function modelLogError(error: unknown): ModelLogError {
   if (error instanceof ProjectError) return { code: error.code, message: error.message }
   return { code: 'UNKNOWN_ERROR', message: error instanceof Error ? error.message : String(error) }
+}
+
+/**
+ * 直通路径的改写协作对象（构造期注入）：把网关构建的最终请求体送进酒馆运行时兼容层
+ * 改写往返（wire 级挂点，docs/tavern-shim-interface.md §6）。结构签名与 TavernRuntime 一致，
+ * 缺省（未注入）时请求原样出网，静态转换路径行为不变。
+ */
+export interface TavernRewriteCollaborator {
+  rewriteWirePayload(payload: unknown): Promise<{ payload: unknown; warnings: string[] }>
+  /**
+   * MESSAGE_RECEIVED 闭环通知（票据 T5）：chat completion 响应正常完成后调用（非流式与
+   * 流式两条路径一致），携带完整回复文本；TavernRuntime 据此追加楼层并推送兼容层页。
+   * 缺省（未注入或协作对象未实现）时不产生任何行为。
+   */
+  notifyMessageReceived?(notification: { text: string }): void
 }
 
 interface RequestBudget {
@@ -326,8 +342,57 @@ export class ModelGateway {
 
   constructor(
     private readonly connectionStore: ConnectionStore,
-    private readonly diagnostics?: DiagnosticsService
+    private readonly diagnostics?: DiagnosticsService,
+    private readonly rewriteCollaborator?: TavernRewriteCollaborator,
+    /** 活跃预设采样提供者（票据 T5 采样参数直通）：返回静态导入读出的预设采样字段。 */
+    private readonly presetSampling?: () => PresetSampling | null
   ) {}
+
+  /**
+   * 采样字段唯一解析点（两条请求路径与预算断言共用）：显式调用参数 > 活跃预设采样 >
+   * 连接默认。预设 reasoning_effort 的 'auto' 与 ST getReasoningEffort 语义一致地省略
+   * （openai.js:2577 起：auto 交还 provider 默认）。max_tokens 参与输入预算计算，
+   * 必须在 assertRequestAllowed 之前定值。
+   */
+  private resolveSamplingFields(
+    options: Pick<ChatCompletionOptions, 'temperature' | 'maxTokens' | 'reasoningEffort'>,
+    connection: ModelConnectionSummary
+  ): { temperature?: number; topP?: number; reasoningEffort?: string; maxTokens: number } {
+    const sampling = this.presetSampling?.() ?? null
+    const temperature = options.temperature ?? sampling?.temperature
+    const topP = sampling?.top_p
+    const rawEffort = options.reasoningEffort ?? sampling?.reasoning_effort ?? connection.reasoningEffort
+    const reasoningEffort = rawEffort === 'auto' ? undefined : (rawEffort ?? undefined)
+    const maxTokens = options.maxTokens ?? sampling?.max_tokens ?? connection.maxOutputTokens
+    return { temperature, topP, reasoningEffort, maxTokens }
+  }
+
+  /** 解析结果按 wire 字段名落到请求体（capability 缺失的 temperature 不发送）。 */
+  private applySamplingFields(payload: Record<string, unknown>, connection: ModelConnectionSummary, resolved: ReturnType<ModelGateway['resolveSamplingFields']>): void {
+    if (resolved.temperature !== undefined && connection.capabilities.temperature) {
+      payload.temperature = resolved.temperature
+    }
+    if (resolved.topP !== undefined) {
+      payload.top_p = resolved.topP
+    }
+    if (resolved.reasoningEffort) {
+      payload.reasoning_effort = resolved.reasoningEffort
+    }
+    payload.max_tokens = resolved.maxTokens
+  }
+
+  /**
+   * wire 级挂点（两条请求路径共用）：请求体送兼容层改写往返，改写后的对象继续出网；
+   * 告警（如脚本超时照发）写入模型通信日志条目与诊断 events.log。
+   */
+  private async applyTavernRewrite(payload: Record<string, unknown>): Promise<{ payload: Record<string, unknown>; warnings: string[] }> {
+    if (!this.rewriteCollaborator) return { payload, warnings: [] }
+    const { payload: rewritten, warnings } = await this.rewriteCollaborator.rewriteWirePayload(payload)
+    if (warnings.length) {
+      this.diagnostics?.logWarning('tavern-rewrite', warnings.join('; '))
+    }
+    return { payload: (rewritten ?? payload) as Record<string, unknown>, warnings }
+  }
 
   private getQueue(connectionId: string): ConnectionQueue {
     let queue = this.queues.get(connectionId)
@@ -937,14 +1002,14 @@ export class ModelGateway {
     throw new ProjectError('CONNECTION_FAILED', '模型连接失败')
   }
 
-  private assertRequestAllowed(connection: ModelConnectionSummary, options: ChatCompletionOptions): void {
+  private assertRequestAllowed(connection: ModelConnectionSummary, options: ChatCompletionOptions, maxTokens: number): void {
     if (!options.requestBudget) return
     const { connectionId } = options.requestBudget
     if (connectionId !== options.connectionId || connectionId !== connection.id) {
       throw new ProjectError('VALIDATION_ERROR', '冻结请求预算与模型连接不一致')
     }
-    const { contextWindow, safetyMarginRatio, tokenEstimationRatio, maxOutputTokens } = options.requestBudget
-    const inputLimit = contextWindow - (options.maxTokens ?? maxOutputTokens) - Math.floor(contextWindow * safetyMarginRatio)
+    const { contextWindow, safetyMarginRatio, tokenEstimationRatio } = options.requestBudget
+    const inputLimit = contextWindow - maxTokens - Math.floor(contextWindow * safetyMarginRatio)
     const schemaText = options.responseFormat ? JSON.stringify(options.responseFormat.json_schema.schema) : ''
     const toolsText = options.tools ? JSON.stringify(options.tools) : ''
     const estimated = options.messages.reduce((total, message) => total + 4 + Math.ceil(message.content.length * tokenEstimationRatio), 2)
@@ -961,6 +1026,8 @@ export class ModelGateway {
     let attempts = 0
     const maxRetries = 2
     const startTime = Date.now()
+    // 采样字段在预算断言前一次定值（预设 max_tokens 参与输入预算计算）
+    const samplingFields = this.resolveSamplingFields(options, connection)
 
     while (attempts <= maxRetries) {
       if (options.signal?.aborted) {
@@ -970,7 +1037,7 @@ export class ModelGateway {
       let modelLogEntry: ModelLogEntry | undefined
       let httpStatus: number | null = null
       try {
-        this.assertRequestAllowed(connection, options)
+        this.assertRequestAllowed(connection, options, samplingFields.maxTokens)
         const { url } = getFinalEndpointUrl(connection.baseUrl, 'chat')
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
@@ -985,18 +1052,12 @@ export class ModelGateway {
           messages: options.messages,
           stream: false
         }
-        if (options.temperature !== undefined && connection.capabilities.temperature) {
-          payload.temperature = options.temperature
-        }
-        const reasoningEffort = options.reasoningEffort ?? connection.reasoningEffort
-        if (reasoningEffort) {
-          payload.reasoning_effort = reasoningEffort
-        }
-        payload.max_tokens = options.maxTokens ?? connection.maxOutputTokens
+        this.applySamplingFields(payload, connection, samplingFields)
         if (options.responseFormat) {
           payload.response_format = options.responseFormat
         }
         applyToolsToPayload(payload, options)
+        const { payload: finalPayload, warnings: rewriteWarnings } = await this.applyTavernRewrite(payload)
 
         modelLogEntry = this.diagnostics?.recordModelRequest({
           connection: { id: connection.id, name: connection.name, model: connection.model },
@@ -1005,7 +1066,8 @@ export class ModelGateway {
           taskId: options.taskId,
           attempt: attempts,
           transport: 'non_stream',
-          requestPayload: payload
+          requestPayload: finalPayload,
+          warnings: rewriteWarnings
         })
 
         const activityBudget = createRequestBudget(options.signal, STREAM_IDLE_TIMEOUT_MS, '结构化模型请求超过60秒无数据')
@@ -1013,7 +1075,7 @@ export class ModelGateway {
           const response = await fetch(url, {
             method: 'POST',
             headers,
-            body: JSON.stringify(payload),
+            body: JSON.stringify(finalPayload),
             signal: activityBudget.signal,
             redirect: 'error'
           })
@@ -1097,6 +1159,8 @@ export class ModelGateway {
             })
           }
 
+          // MESSAGE_RECEIVED 闭环：正常完成的回复文本交酒馆运行时追加楼层
+          this.rewriteCollaborator?.notifyMessageReceived?.({ text })
           return { text, usage, toolCalls }
         } catch (error) {
           if (activityBudget.timedOut()) {
@@ -1150,7 +1214,10 @@ export class ModelGateway {
     options: ChatCompletionOptions,
     attempt: number
   ): Promise<AsyncIterable<ChatStreamChunk>> {
-    this.assertRequestAllowed(connection, options)
+    const samplingFields = this.resolveSamplingFields(options, connection)
+    this.assertRequestAllowed(connection, options, samplingFields.maxTokens)
+    // sseGenerator 是普通函数声明（this 非箭头绑定），协作对象经局部量捕获传入
+    const rewriteCollaborator = this.rewriteCollaborator
     const { url } = getFinalEndpointUrl(connection.baseUrl, 'chat')
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -1169,18 +1236,12 @@ export class ModelGateway {
     if (connection.capabilities.usage) {
       payload.stream_options = { include_usage: true }
     }
-    if (options.temperature !== undefined && connection.capabilities.temperature) {
-      payload.temperature = options.temperature
-    }
-    const reasoningEffort = options.reasoningEffort ?? connection.reasoningEffort
-    if (reasoningEffort) {
-      payload.reasoning_effort = reasoningEffort
-    }
-    payload.max_tokens = options.maxTokens ?? connection.maxOutputTokens
+    this.applySamplingFields(payload, connection, samplingFields)
     if (options.responseFormat) {
       payload.response_format = options.responseFormat
     }
     applyToolsToPayload(payload, options)
+    const { payload: finalPayload, warnings: rewriteWarnings } = await this.applyTavernRewrite(payload)
 
     const modelLogEntry = this.diagnostics?.recordModelRequest({
       connection: { id: connection.id, name: connection.name, model: connection.model },
@@ -1189,7 +1250,8 @@ export class ModelGateway {
       taskId: options.taskId,
       attempt,
       transport: 'stream',
-      requestPayload: payload
+      requestPayload: finalPayload,
+      warnings: rewriteWarnings
     })
     const diagnostics = this.diagnostics
 
@@ -1199,7 +1261,7 @@ export class ModelGateway {
       response = await fetch(url, {
         method: 'POST',
         headers,
-        body: JSON.stringify(payload),
+        body: JSON.stringify(finalPayload),
         signal: activityBudget.signal,
         redirect: 'error'
       })
@@ -1307,6 +1369,11 @@ export class ModelGateway {
         })
       }
 
+      // MESSAGE_RECEIVED 闭环：流式正常完成（收到 done 信号）后通知，文本为增量聚合
+      const notifyCompletion = (): void => {
+        rewriteCollaborator?.notifyMessageReceived?.({ text: loggedText })
+      }
+
       const parseLine = (line: string): ChatStreamChunk | undefined => {
         const trimmed = line.trim()
         if (!trimmed || trimmed.startsWith(':') || !trimmed.startsWith('data:')) return
@@ -1404,6 +1471,7 @@ export class ModelGateway {
               yield emit(chunk)
               if (chunk.done) {
                 recordOutcome()
+                notifyCompletion()
                 return
               }
             }
@@ -1417,6 +1485,7 @@ export class ModelGateway {
             yield emit(chunk)
             if (chunk.done) {
               recordOutcome()
+              notifyCompletion()
               return
             }
           }
@@ -1429,6 +1498,7 @@ export class ModelGateway {
         normalCompletion = true
         yield { text: '', done: true }
         recordOutcome()
+        notifyCompletion()
       } catch (error) {
         let failure: unknown = error
         if (activityBudget.timedOut()) {

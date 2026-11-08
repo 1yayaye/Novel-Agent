@@ -1,0 +1,15 @@
+{
+  "generatedAt": 1794153684813,
+  "scripts": [
+    {
+      "name": "SPreset inject.js",
+      "url": "https://jnai2d9kgnbs6xzx5c.com/regex_bind/inject.js",
+      "sha256": "75b455fe3834c622c0b45d9f4749292e54251fca7596d93283faffa3034b008c",
+      "size": 283262
+    }
+  ],
+  "tavernHelper": {
+    "repo": "N0VI028/JS-Slash-Runner",
+    "release": null
+  }
+}

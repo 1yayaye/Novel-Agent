@@ -4,9 +4,9 @@ import type { ConnectionStore } from './connection-store'
 import type { ModelGateway } from './model-gateway'
 import type { SearchIndex } from './search-index'
 import type { PromptSettingsStore } from './prompt-store'
-import { assertPromptSnapshotFresh, compilePromptMessages, promptTask, resolvePromptDefinitions, type PromptMarker } from './prompt-runtime'
+import { assertPromptSnapshotFresh, compilePromptMessages, compileTavernDirectMessages, promptTask, resolvePromptDefinitions, type PromptMarker } from './prompt-runtime'
 import { resolvePresetTools } from './prompt-preset'
-import { PromptSnapshotSchema } from '../shared/prompt-settings'
+import { isScriptExecutionAllowed, PromptSnapshotSchema, type NovelPromptPreset } from '../shared/prompt-settings'
 import type {
   AssembledMessage,
   ChatWorkflowStage,
@@ -844,20 +844,26 @@ export class ContextAssembler {
     }
 
     // 8. Full Messages Assembly (SPEC v2.0 - Honors role & depth across all message slots)
-    let messages = this.buildAssembledMessages(
-      taskType,
-      items,
-      expandedInstruction,
-      input.targetLength,
-      input.creativity,
-      stage,
-      promptSnapshot
-    )
+    // 直通路径分支：激活预设携带脚本且门禁放行时，消息由酒馆语义等价的生编译构建
+    // （预设全权接管，无应用侧协议/任务/创作规则注入），也不做应用侧预算裁剪——
+    // 预算约束仍由网关的输出上限断言兜底。
+    const directPreset = this.resolveDirectPathPreset()
+    let messages = directPreset
+      ? this.buildDirectPathMessages(directPreset, items, expandedInstruction)
+      : this.buildAssembledMessages(
+          taskType,
+          items,
+          expandedInstruction,
+          input.targetLength,
+          input.creativity,
+          stage,
+          promptSnapshot
+        )
 
     const estimateMessages = () =>
       messages.reduce((total, message) => total + estimateTokens(message.content, tokenEstimationRatio) + 4, 2)
     currentEstimatedTokens = estimateMessages()
-    while (currentEstimatedTokens > availableInputTokens) {
+    while (!directPreset && currentEstimatedTokens > availableInputTokens) {
       const trimIndex = items.reduce((selected, item, index) => {
         if (rawItems.find((raw) => raw.sourceType === item.sourceType && raw.sourceId === item.sourceId)?.isUncuttable) return selected
         return selected < 0 || item.authorityLevel > items[selected].authorityLevel ? index : selected
@@ -1270,6 +1276,25 @@ export class ContextAssembler {
       includeCreativeRules: input.includeCreativeRules !== false, targetLength: input.targetLength ?? null,
       creativity: input.creativity ?? null, scanDepth: input.scanDepth ?? null, enableQueryRewrite: input.enableQueryRewrite ?? false
     })).digest('hex')
+  }
+
+  /** 直通路径判定：激活预设携带脚本且脚本执行门禁放行；否则回落静态编译。 */
+  private resolveDirectPathPreset(): NovelPromptPreset | null {
+    const store = this.promptStore.get().store
+    const preset = store.presets.find((item) => item.id === store.activePresetId) ?? null
+    if (!preset || !preset.tavernScripts?.length) return null
+    return isScriptExecutionAllowed(preset, store.scriptExecutionEnabled === true) ? preset : null
+  }
+
+  /** 直通路径消息构建：从装配条目里取聊天历史，交给酒馆语义生编译。 */
+  private buildDirectPathMessages(
+    preset: NovelPromptPreset, items: ContextItem[], instruction: string
+  ): AssembledMessage[] {
+    const history = items
+      .filter((item) => item.sourceType === 'chat_history' && item.role && item.content)
+      .sort((a, b) => a.position - b.position)
+      .map((item) => ({ role: item.role as AssembledMessage['role'], content: item.content! }))
+    return compileTavernDirectMessages(preset, history, instruction.trim())
   }
 
   private buildAssembledMessages(

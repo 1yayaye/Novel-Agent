@@ -137,6 +137,26 @@ export function PresetConversionReportView({ report, className = '' }: PresetCon
         </div>
       )}
 
+      {/* 远程脚本清单：预设脚本运行时会从这些地址拉取逻辑本体并注入执行 */}
+      {report.remoteScripts && report.remoteScripts.length > 0 && (
+        <div className="space-y-1 p-2.5 rounded-lg border border-amber-200 bg-amber-50/60">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#54473b]">
+            <FileCode size={13} className="text-amber-600" />远程脚本清单（{report.remoteScripts.length} 个远程地址）
+          </div>
+          <p className="text-[11px] text-[#7d6b59]">
+            预设脚本运行时会从下列远程地址拉取代码并注入执行（远程注入脚本）；是否允许由脚本执行门禁决定，默认拒绝。
+          </p>
+          <ul className="space-y-1">
+            {report.remoteScripts.map((entry) => (
+              <li key={entry.url} className="text-[11px] flex flex-wrap items-baseline gap-x-2">
+                <span className="font-mono text-[#2c2523] break-all">{entry.url}</span>
+                <span className="text-[#7d6b59]">来自脚本：{entry.foundIn.join('、')}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* 规范参考 */}
       {report.references && report.references.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 p-2 rounded-lg bg-[#f7f2ea] border border-[#e5ddd3] text-[11px] text-[#7d6b59]">
