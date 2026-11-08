@@ -160,7 +160,8 @@ export function createTavernRuntime(deps: TavernRuntimeDeps): TavernRuntime {
       identifier: block.id,
       name: block.name,
       role: block.role,
-      content: block.content,
+      // 直通预设优先原始文本：脚本按酒馆语义读到的预设正文应与酒馆一致（含标记与指令）
+      content: block.rawContent ?? block.content,
       marker: block.marker ? true : false,
       injection_position: block.position === 'in_chat' ? 'absolute' : 'relative',
       injection_depth: block.depth

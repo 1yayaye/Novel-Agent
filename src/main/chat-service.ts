@@ -672,13 +672,16 @@ export class ChatService {
 
       const preset = contextPackage.promptSnapshot.activePreset
       const resolvedTools = resolvePresetTools(preset, contextPackage.stage)
+      // 预设自带输出上限（ST openai_max_tokens）时以预设为准——酒馆语义下它就是
+      // 发送值；应用预算仅在没有预设采样字段时兜底（网关断言仍校验总预算）。
+      const maxTokens = preset?.sampling?.max_tokens ?? contextPackage.promptSnapshot.budget?.maxOutputTokens
 
       const stream = this.modelGateway.chatCompletionStream({
         connectionId,
         taskType: 'chat',
         priority: 'high',
         messages,
-        maxTokens: contextPackage.promptSnapshot.budget?.maxOutputTokens,
+        maxTokens,
         requestBudget: contextPackage.promptSnapshot.budget,
         tools: resolvedTools?.tools,
         toolChoice: resolvedTools?.toolChoice,

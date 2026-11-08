@@ -473,16 +473,17 @@ export function collectTavernScripts(parsed: unknown): TavernScriptInventory {
  * 提取 ST 预设设置键里的采样参数（票据 T5 采样参数直通）。
  * 字段名取自 ST 1.18.0 openai.js 设置表：temp_openai → wire temperature、
  * top_p_openai → wire top_p、openai_max_tokens → wire max_tokens；reasoning_effort
- * 取值面为 reasoning_effort_types（auto/low/medium/high/min/max）。类型不符或越界的
- * 键静默丢弃；全部无效时不产生 sampling。
+ * 取值面为 reasoning_effort_types（auto/low/medium/high/min/max）。实际流通的预设
+ * JSON 存在旧键名变体（temperature/top_p，如 Meowssiah 1.9.12），新键缺失时回退读取。
+ * 类型不符或越界的键静默丢弃；全部无效时不产生 sampling。
  */
 export function extractTavernSampling(parsed: unknown): PresetSampling | undefined {
   const source = (parsed ?? {}) as Record<string, unknown>
   const sampling: PresetSampling = {}
   // 数值键要求原始字段本身就是 number：Number(null) === 0 之类的强转会把无效值伪装成合法采样
-  const temperature = source.temp_openai
+  const temperature = source.temp_openai ?? source.temperature
   if (typeof temperature === 'number' && Number.isFinite(temperature) && temperature >= 0 && temperature <= 4) sampling.temperature = temperature
-  const topP = source.top_p_openai
+  const topP = source.top_p_openai ?? source.top_p
   if (typeof topP === 'number' && Number.isFinite(topP) && topP >= 0 && topP <= 1) sampling.top_p = topP
   const maxTokens = source.openai_max_tokens
   if (typeof maxTokens === 'number' && Number.isInteger(maxTokens) && maxTokens > 0) sampling.max_tokens = maxTokens
@@ -566,6 +567,11 @@ export function parseTavernPreset(jsonContent: string, fallbackName?: string): N
 
   const blocks: PresetBlock[] = []
   const registerParts = new Map<string, string>()
+  // 每块对应清洗前的展开文本，携带脚本的预设落盘为 rawContent（直通路径的酒馆原生语义）
+  const rawTexts: string[] = []
+  // 提前判定脚本携带：纯指令块（<<<|catgodml|...|>>> 清洗后为空）在直通预设里必须保住
+  // 启用态——它们是兼容层脚本的运行输入（setLastMessage/deepthink/autotool 指令）
+  const scripts = collectTavernScripts(parsed)
 
   for (const item of normalizedPrompts) {
     const { raw, identifier, order, enabled } = item
@@ -576,6 +582,7 @@ export function parseTavernPreset(jsonContent: string, fallbackName?: string): N
 
     // 剔除 setvar 声明并展开替换 getvar（未解析的引用置空）
     const text = expandTavernVariables(String(raw.content ?? ''), variables, 'empty')
+    rawTexts.push(text)
 
     // 仅启用的 prompt 会被酒馆发送，其 registerPart 部件声明才有效；须在清洗剥离宏之前收集
     if (enabled) collectRegisterPart(text, registerParts)
@@ -591,7 +598,9 @@ export function parseTavernPreset(jsonContent: string, fallbackName?: string): N
     const isPureTaskMacro = marker === 'marker.task' && (cleanedContent === '【作者任务】' || cleanedContent === '【本次写作任务】')
     const finalContent = isPureTaskMacro ? '' : cleanedContent
     const isContentEmpty = finalContent.trim() === ''
-    const finalEnabled = isSPresetConfig ? false : (isContentEmpty && !marker ? false : enabled)
+    const finalEnabled = isSPresetConfig
+      ? false
+      : (isContentEmpty && !marker && !(scripts.hasScripts && text.trim()) ? false : enabled)
     const finalRole: 'system' | 'user' | 'assistant' = marker === 'marker.task' ? 'user' : role
 
     blocks.push({
@@ -616,9 +625,11 @@ export function parseTavernPreset(jsonContent: string, fallbackName?: string): N
   const detectedToolCalling = detectPresetToolCalling(parsed, presetName, jsonContent, registerParts)
   const sampling = extractTavernSampling(parsed)
 
-  // 携带脚本的预设进入脚本执行门禁：公示远程清单并默认未确认（拒绝执行）；
-  // 无脚本预设不带门禁字段，行为完全不变。
-  const scripts = collectTavernScripts(parsed)
+  // 携带脚本的预设：块保留酒馆原始文本（rawContent），直通路径下兼容层按酒馆原生
+  // 语义消费（宏求值交给直通编译，标记/指令/条件标签原样进请求）；无脚本预设不落盘
+  if (scripts.hasScripts) {
+    blocks.forEach((block, index) => { block.rawContent = rawTexts[index] })
+  }
   // 预设级正则原文（ST extensions.regex_scripts）：直通路径下由兼容层按酒馆语义读写
   const presetRegexScripts = (parsed?.extensions?.regex_scripts as unknown[] | undefined)?.filter(
     (entry) => entry && typeof entry === 'object'

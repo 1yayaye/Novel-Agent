@@ -22,6 +22,10 @@ export const PresetBlockSchema = z.object({
   name: z.string(),
   role: z.enum(['system', 'user', 'assistant']),
   content: z.string(),
+  // 酒馆原始块文本（仅做过 setvar/getvar 变量展开，未经清洗）。携带脚本的预设（直通
+  // 路径）需要它把酒馆原生语义（<<<|catgodml|...>>> 指令、<run_tool_replacement> 标记、
+  // <|sep|>/<|merge|> 条件标签）原样交给兼容层里的脚本；无脚本预设不带此字段。
+  rawContent: z.string().optional(),
   enabled: z.boolean(),
   position: z.enum(['relative', 'in_chat']).default('relative'),
   depth: z.number().int().min(0).default(0),

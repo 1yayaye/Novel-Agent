@@ -9,6 +9,7 @@ import {
 } from './prompt-preset.js'
 import { ProjectError } from './project-store.js'
 import type { PromptSettingsStore } from './prompt-store.js'
+import type { NovelPromptPreset } from '../shared/prompt-settings'
 export type { PromptMarker } from './prompt-preset.js'
 
 export const ANALYSIS_TASKS: ReadonlySet<PromptTask> = new Set([
@@ -184,6 +185,122 @@ function authorTaskMessage(input: { instruction: string; targetLength?: number; 
     input.instruction.trim() || '请根据以上资料完成本次任务。'
   ].filter(Boolean)
   return `【本次作者任务】\n${parameters.join('\n')}`
+}
+
+/** 直通路径宏求值上下文。 */
+interface TavernMacroContext {
+  /** 最近一条用户消息正文（{{lastUserMessage}} 的取值）。 */
+  lastUserMessage: string
+}
+
+/**
+ * 剔除 {{// ...}} 注释宏。注释体内可嵌套任意 {{...}} 宏，懒惰正则会在嵌套处提前
+ * 截断（曾把「用户角色」块的注释残片漏进请求），这里按花括号平衡扫描整段丢弃；
+ * 未闭合的注释丢弃到文本末尾。
+ */
+function stripTavernComments(text: string): string {
+  let out = ''
+  let index = 0
+  while (index < text.length) {
+    const open = text.indexOf('{{', index)
+    if (open < 0) {
+      out += text.slice(index)
+      break
+    }
+    out += text.slice(index, open)
+    let cursor = open + 2
+    while (cursor < text.length && /\s/.test(text[cursor] ?? '')) cursor++
+    if (!text.startsWith('//', cursor)) {
+      out += '{{'
+      index = open + 2
+      continue
+    }
+    let depth = 1
+    let scan = open + 2
+    while (scan < text.length && depth > 0) {
+      if (text.startsWith('{{', scan)) {
+        depth += 1
+        scan += 2
+      } else if (text.startsWith('}}', scan)) {
+        depth -= 1
+        scan += 2
+      } else {
+        scan += 1
+      }
+    }
+    index = scan
+  }
+  return out
+}
+
+/**
+ * 酒馆宏求值（直通路径的 ST 语义子集）：注释与 {{trim}} 剔除；缺省人设名与酒馆
+ * 一致（无角色卡/人设时 ST 取 "user"/"Assistant"）；{{lastUserMessage}} 取真实消息。
+ * 其余宏（{{SPreset::...}}、{{random}} 等）原样保留——它们是兼容层脚本（MacroNest 等）
+ * 的输入，不属于编译期求值面。
+ */
+function evaluateTavernMacros(text: string, ctx: TavernMacroContext): string {
+  const stripped = stripTavernComments(text)
+  return stripped
+    .replace(/\{\{\s*trim\s*\}\}/gi, '')
+    .replace(/\{\{\s*user\s*\}\}/gi, 'user')
+    .replace(/\{\{\s*(?:char|bot)\s*\}\}/gi, 'Assistant')
+    .replace(/\{\{\s*lastUserMessage\s*\}\}/gi, ctx.lastUserMessage)
+    .replace(/\{\{\s*(?:persona|user_persona|personality|char_personality|description|char_description|scenario)\s*\}\}/gi, '')
+    .replace(/<world_info>|<worldinfo>|\{\{\s*(?:worldInfo|world_info|lore|lorebook)\s*\}\}|<lore>|<lorebook>/gi, '')
+    .replace(/<chat_history>|<chathistory>|\{\{\s*(?:chat_history|chatHistory|history)\s*\}\}|<history>/gi, '')
+    .replace(/<input>|\{\{\s*input\s*\}\}/gi, '')
+}
+
+/**
+ * 直通路径生编译（酒馆语义等价，票据 T4 的结构对齐增量）：携带脚本的预设按酒馆形状
+ * 编译消息——内容取 rawContent（未清洗），宏按酒馆语义求值，chatHistory 标记位内联
+ * 展开聊天历史。不追加应用侧协议/任务/创作规则（对比报告中的「预设外注入」在直通
+ * 模式不存在），也不做预算裁剪——预设语义全权接管，后续 ChatSquash 与
+ * FinalRequestProcessing 由兼容层里的脚本自己完成。
+ */
+export function compileTavernDirectMessages(
+  preset: NovelPromptPreset,
+  history: AssembledMessage[],
+  lastUserMessage: string
+): AssembledMessage[] {
+  const macroCtx: TavernMacroContext = { lastUserMessage }
+  const blocks = preset.blocks.filter((block) => block.enabled).sort((a, b) => a.order - b.order)
+  const messages: AssembledMessage[] = []
+  let historyEmitted = false
+
+  const emitHistory = () => {
+    historyEmitted = true
+    const inChat = blocks.filter((block) => block.position === 'in_chat')
+    for (let index = 0; index <= history.length; index++) {
+      for (const entry of inChat
+        .filter((block) => Math.max(0, history.length - block.depth) === index)
+        .sort((a, b) => a.order - b.order)) {
+        const content = evaluateTavernMacros(entry.rawContent ?? entry.content, macroCtx)
+        if (content.trim()) messages.push({ role: entry.role, content })
+      }
+      if (history[index]) messages.push(history[index]!)
+    }
+  }
+
+  for (const block of blocks) {
+    if (block.position === 'in_chat') continue
+    const markerKey = block.marker
+      ? ((block.marker.startsWith('marker.') ? block.marker.slice(7) : block.marker) as PromptMarker)
+      : undefined
+    if (markerKey === 'history') {
+      emitHistory()
+      continue
+    }
+    // 其余标记：history 之外只有两类——真 ST 标记（世界书/人设/描述等，直通环境无
+    // 材料不产消息）与应用静态路径自造的 marker.task（酒馆没有这个标记，直通下它是
+    // 普通提示词块，如 SPreset 的 setLastMessage 指令块，按正文发送）
+    if (markerKey && markerKey !== 'task') continue
+    const content = evaluateTavernMacros(block.rawContent ?? block.content, macroCtx)
+    if (content.trim()) messages.push({ role: block.role, content })
+  }
+  if (!historyEmitted && history.length > 0) emitHistory()
+  return messages
 }
 
 export function assertPromptSnapshotFresh(

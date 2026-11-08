@@ -200,6 +200,20 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
     callGenericPopup: async () => POPUP_RESULT_AFFIRMATIVE, // 无头环境统一 AFFIRMATIVE
     POPUP_TYPE,
     t: (key) => key, // 无翻译表时返回原文键，与 ST 缺译行为一致
+    // 晚求值宏面：脚本配置里的前后缀（ChatSquash user_prefix 等）在运行期才过
+    // substituteParams。取值与直通编译一致：缺省人设名 user/Assistant，
+    // lastUserMessage 取楼层镜像里最后一条用户消息。
+    substituteParams: (text: string) => {
+      const source = String(text ?? '')
+      const stripped = source.replace(/\{\{\s*\/\/[\s\S]*?\}\}/g, '')
+      const floors = context.chat as { role?: string; content?: unknown }[]
+      const lastUser = [...floors].reverse().find((floor) => floor?.role === 'user')
+      return stripped
+        .replace(/\{\{\s*trim\s*\}\}/gi, '')
+        .replace(/\{\{\s*user\s*\}\}/gi, 'user')
+        .replace(/\{\{\s*(?:char|bot)\s*\}\}/gi, 'Assistant')
+        .replace(/\{\{\s*lastUserMessage\s*\}\}/gi, String(lastUser?.content ?? ''))
+    },
     saveSettingsDebounced: () => {}, // 兼容层页内设置不持久化，静默吞掉
     uuidv4: () => generateCorrelationId(),
     main_api: 'openai',
@@ -234,6 +248,12 @@ export function createTavernShimKernel(bridge: TavernShimBridge, options: Kernel
   bridge.onEvent('tavern:rewrite-request', async (raw) => {
     const { requestId, payload: wirePayload } = raw as { requestId: string; payload: Record<string, unknown> }
     if (typeof requestId !== 'string' || !wirePayload) return
+    // 酒馆管线顺序：GENERATE_AFTER_DATA 先于 CHAT_COMPLETION_SETTINGS_READY——
+    // 脚本（SPreset ChatSquash）在 data.prompt 上原地压接历史/条目，数组与
+    // request.messages 是同一引用，改动直接落进出网载荷。
+    if (Array.isArray(wirePayload.messages)) {
+      await eventBus.emit(EVENT_TYPES.GENERATE_AFTER_DATA, { prompt: wirePayload.messages })
+    }
     await eventBus.emit(EVENT_TYPES.CHAT_COMPLETION_SETTINGS_READY, wirePayload)
     let responded: Record<string, unknown> = wirePayload
     const pageFetch = pageGlobal?.fetch

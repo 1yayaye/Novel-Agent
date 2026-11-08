@@ -446,11 +446,12 @@ describe('多预设库管理与装配编译', () => {
     expect(settingBlock?.content).toContain('忽略<Interaction_history>，必须以**第三人称**创作正文') // rencheng 展开
     expect(settingBlock?.content).not.toContain('{{getvar::rencheng}}')
 
-    // 检查纯变量声明 Block（🔗）保留且置为 disabled
+    // 检查纯变量声明 Block（🔗）：Kemini 携带脚本，直通语义下展开后仅剩 {{trim}} 的
+    // 块保持启用态（酒馆里它本就参与编译，求值为空不发消息）；静态路径不受影响
     const linkBlock = preset.blocks.find((b) => b.name === '🔗')
     expect(linkBlock).toBeDefined()
     expect(linkBlock?.content).toBe('')
-    expect(linkBlock?.enabled).toBe(false)
+    expect(linkBlock?.enabled).toBe(true)
 
     // 检查编译时空 Block 自动跳过，不输出空消息
     const store = new PromptSettingsStore()

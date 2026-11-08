@@ -56,6 +56,10 @@ export interface GoldenPassthroughOptions {
   remoteScriptPolicy?: (url: string) => boolean
   /** 发送消息前钩子（如 SPreset 编辑器桥配置「最终请求处理」）。 */
   beforeSend?: () => Promise<void> | void
+  /** 发送的聊天气泡文本；缺省 GOLDEN_USER_MESSAGE（控制台对齐运行可传原文）。 */
+  userMessage?: string
+  /** 连接模型名；缺省 golden-model（控制台对齐运行可传酒馆同款模型名）。 */
+  model?: string
   /** 生成完成等待上限（毫秒），缺省 60 秒。 */
   completionTimeoutMs?: number
 }
@@ -141,7 +145,7 @@ export async function runGoldenPassthrough(options: GoldenPassthroughOptions): P
           } }
         : {})
     })
-    const modelGateway = new ModelGateway(connectionStore, diagnostics, tavernRuntime)
+    const modelGateway = new ModelGateway(connectionStore, diagnostics, tavernRuntime, () => promptStore.getActivePreset()?.sampling ?? null)
     const searchIndex = new SearchIndex(projectStore, modelGateway, connectionStore)
     const contextAssembler = new ContextAssembler(projectStore, promptStore, searchIndex, connectionStore, modelGateway)
     const chatService = new ChatService(projectStore, promptStore, modelGateway, connectionStore, contextAssembler, searchIndex)
@@ -191,14 +195,14 @@ export async function runGoldenPassthrough(options: GoldenPassthroughOptions): P
       workflowType: 'free_chat'
     })
     const connection = connectionStore.create({
-      name: 'golden 本地端点', kind: 'generation', baseUrl: serverUrl, model: 'golden-model',
+      name: 'golden 本地端点', kind: 'generation', baseUrl: serverUrl, model: options.model ?? 'golden-model',
       isLocalService: true, contextWindow: 128000, maxOutputTokens: 4096, safetyMarginRatio: 0.1, tokenEstimationRatio: 1.5
     })
     connectionStore.confirmContentTarget(connection.id, calculateContentTargetFingerprint(connection.baseUrl, connection.model))
 
     await options.beforeSend?.()
 
-    await chatService.sendMessage({ sessionId, chatSessionId: chatSession.id, content: GOLDEN_USER_MESSAGE })
+    await chatService.sendMessage({ sessionId, chatSessionId: chatSession.id, content: options.userMessage ?? GOLDEN_USER_MESSAGE })
     const deadline = Date.now() + (options.completionTimeoutMs ?? 60000)
     while (!done.message && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 200))
