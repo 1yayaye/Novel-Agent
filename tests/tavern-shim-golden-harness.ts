@@ -60,6 +60,11 @@ export interface GoldenPassthroughOptions {
   userMessage?: string
   /** 连接模型名；缺省 golden-model（控制台对齐运行可传酒馆同款模型名）。 */
   model?: string
+  /**
+   * 真实端点覆盖：提供时跳过本地 mock、直连该端点（消耗真实调用，仅限显式传入的
+   * 端到端验证运行）；缺省走本地抓包端点。
+   */
+  realEndpoint?: { baseUrl: string; apiKey: string; model: string }
   /** 生成完成等待上限（毫秒），缺省 60 秒。 */
   completionTimeoutMs?: number
 }
@@ -101,27 +106,32 @@ export async function runGoldenPassthrough(options: GoldenPassthroughOptions): P
   try {
     // ---- 本地模型端点：抓包 + 固定应答（golden 断言面向请求侧，不依赖真实模型）----
     const capturedRequests: Record<string, unknown>[] = []
-    server = createServer((req, res) => {
-      let raw = ''
-      req.on('data', (chunk) => { raw += chunk })
-      req.on('end', () => {
-        let body: Record<string, unknown> = {}
-        try { body = JSON.parse(raw) } catch { /* 忽略非 JSON 体 */ }
-        capturedRequests.push(body)
-        if (body.stream === true) {
-          res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-          res.write('data: {"choices":[{"delta":{"content":"GOLDEN_OK 正文"}}]}\n\n')
-          res.write('data: [DONE]\n\n')
-          res.end()
-        } else {
-          res.writeHead(200, { 'Content-Type': 'application/json' })
-          res.end(JSON.stringify({ choices: [{ message: { content: 'GOLDEN_OK 正文' }, finish_reason: 'stop' }] }))
-        }
+    let serverUrl: string
+    if (options.realEndpoint) {
+      serverUrl = options.realEndpoint.baseUrl
+    } else {
+      server = createServer((req, res) => {
+        let raw = ''
+        req.on('data', (chunk) => { raw += chunk })
+        req.on('end', () => {
+          let body: Record<string, unknown> = {}
+          try { body = JSON.parse(raw) } catch { /* 忽略非 JSON 体 */ }
+          capturedRequests.push(body)
+          if (body.stream === true) {
+            res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+            res.write('data: {"choices":[{"delta":{"content":"GOLDEN_OK 正文"}}]}\n\n')
+            res.write('data: [DONE]\n\n')
+            res.end()
+          } else {
+            res.writeHead(200, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ choices: [{ message: { content: 'GOLDEN_OK 正文' }, finish_reason: 'stop' }] }))
+          }
+        })
       })
-    })
-    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', () => resolve()))
-    const address = server.address()
-    const serverUrl = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}/v1`
+      await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', () => resolve()))
+      const address = server.address()
+      serverUrl = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}/v1`
+    }
 
     const tempDir = mkdtempSync(join(tmpdir(), 'tavern-shim-golden-'))
     cleanupDirs.push(tempDir)
@@ -195,8 +205,11 @@ export async function runGoldenPassthrough(options: GoldenPassthroughOptions): P
       workflowType: 'free_chat'
     })
     const connection = connectionStore.create({
-      name: 'golden 本地端点', kind: 'generation', baseUrl: serverUrl, model: options.model ?? 'golden-model',
-      isLocalService: true, contextWindow: 128000, maxOutputTokens: 4096, safetyMarginRatio: 0.1, tokenEstimationRatio: 1.5
+      name: options.realEndpoint ? 'golden 真实端点' : 'golden 本地端点',
+      kind: 'generation', baseUrl: serverUrl,
+      model: options.realEndpoint?.model ?? options.model ?? 'golden-model',
+      ...(options.realEndpoint ? { apiKey: options.realEndpoint.apiKey } : {}),
+      isLocalService: !options.realEndpoint, contextWindow: 128000, maxOutputTokens: 4096, safetyMarginRatio: 0.1, tokenEstimationRatio: 1.5
     })
     connectionStore.confirmContentTarget(connection.id, calculateContentTargetFingerprint(connection.baseUrl, connection.model))
 
