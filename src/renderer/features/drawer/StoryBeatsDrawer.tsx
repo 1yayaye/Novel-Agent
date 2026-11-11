@@ -1,6 +1,5 @@
 import React, { useState } from 'react'
-import { Flame, Sparkles, Target, Users, Zap, Plus, CheckCircle, ChevronRight } from 'lucide-react'
-import { Card } from '@appica/ui-react/card'
+import { Flame, Users, CheckCircle } from 'lucide-react'
 
 export interface BeatCard {
   id: string
@@ -78,48 +77,57 @@ export function StoryBeatsDrawer({
   }
 
   return (
-    <div className="flex flex-col h-full space-y-4">
-      <div className="bg-[#f5efe6] p-4 rounded-xl border border-[#e5ddd3]">
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-semibold text-[#2c2523] flex items-center gap-1.5">
-            <Flame size={15} className="text-[#c85a32]" />
+    <div className="flex flex-col flex-1 min-h-0 h-full space-y-4">
+      <div className="bg-[#f5efe6] p-4 rounded-xl border border-[#e5ddd3] shrink-0">
+        <div className="flex items-center justify-between gap-2 mb-2 min-w-0">
+          <span className="text-xs font-semibold text-[#2c2523] flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+            <Flame size={15} className="text-[#c85a32] shrink-0" />
             <span>章节戏剧张力节拍</span>
           </span>
-          <span className="text-[11px] text-[#7d6b59]">{chapterTitle || '当前章节'}</span>
+          <span
+            className="text-[11px] text-[#7d6b59] truncate min-w-0"
+            title={chapterTitle || '当前章节'}
+          >
+            {chapterTitle || '当前章节'}
+          </span>
         </div>
-        <p className="text-xs text-[#7d6b59] leading-relaxed">
+        <p className="text-xs text-[#7d6b59] leading-relaxed break-words">
           起承转合叙事流：通过节拍卡把控章节情绪推进，保证冲突张力不塌陷。
         </p>
       </div>
 
-      <div className="space-y-3 overflow-y-auto flex-1 pr-1">
-        {beats.map((beat, idx) => (
-          <Card
+      <div className="space-y-3 overflow-y-auto flex-1 min-h-0 pr-1">
+        {beats.map((beat) => (
+          <button
             key={beat.id}
+            type="button"
             onClick={() => toggleBeat(beat.id)}
-            className={`p-4 cursor-pointer transition-all border-[#e5ddd3] hover:border-[#dacdbe] hover:shadow-xs ${
+            className={`w-full text-left p-4 rounded-xl border border-[#e5ddd3] cursor-pointer transition-all hover:border-[#dacdbe] hover:shadow-xs ${
               beat.completed ? 'bg-white/60 opacity-80' : 'bg-white'
             }`}
           >
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-2">
+            <div className="flex items-center justify-between gap-2 mb-2 min-w-0">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
                 <span
-                  className={`w-6 h-6 rounded-md flex items-center justify-center text-xs font-bold ${getStageBadgeColor(
+                  className={`w-6 h-6 shrink-0 rounded-md flex items-center justify-center text-xs font-bold ${getStageBadgeColor(
                     beat.stage
                   )}`}
                 >
                   {beat.stage}
                 </span>
-                <span className="text-xs font-bold text-[#2c2523] font-serif">
+                <span
+                  className="text-xs font-bold text-[#2c2523] font-serif truncate min-w-0"
+                  title={beat.title}
+                >
                   {beat.title}
                 </span>
               </div>
-              <div className="flex items-center gap-1">
-                <span className="text-[10px] text-[#c85a32] font-semibold">
+              <div className="flex items-center gap-1 shrink-0 whitespace-nowrap">
+                <span className="text-[10px] text-[#c85a32] font-semibold tabular-nums">
                   张力 {beat.tension}/10
                 </span>
                 <div
-                  className={`w-4 h-4 rounded-full border flex items-center justify-center ${
+                  className={`w-4 h-4 shrink-0 rounded-full border flex items-center justify-center ${
                     beat.completed
                       ? 'bg-[#2d6a4f] border-[#2d6a4f] text-white'
                       : 'border-[#dacdbe]'
@@ -130,23 +138,23 @@ export function StoryBeatsDrawer({
               </div>
             </div>
 
-            <p className="text-xs text-[#54473b] leading-relaxed mb-3">
+            <p className="text-xs text-[#54473b] leading-relaxed mb-3 break-words">
               {beat.summary}
             </p>
 
-            <div className="flex items-center justify-between text-[11px] text-[#7d6b59] pt-2 border-t border-[#f5efe6]">
-              <div className="flex items-center gap-1">
-                <Users size={12} />
-                <span>{beat.characters.join('、')}</span>
+            <div className="flex items-center justify-between gap-2 text-[11px] text-[#7d6b59] pt-2 border-t border-[#f5efe6] min-w-0">
+              <div className="flex items-center gap-1 min-w-0 flex-1">
+                <Users size={12} className="shrink-0" />
+                <span className="truncate min-w-0">{beat.characters.join('、')}</span>
               </div>
-              <div className="w-20 bg-gray-200 h-1.5 rounded-full overflow-hidden">
+              <div className="w-20 shrink-0 bg-gray-200 h-1.5 rounded-full overflow-hidden">
                 <div
                   className="bg-[#c85a32] h-full rounded-full"
                   style={{ width: `${beat.tension * 10}%` }}
                 />
               </div>
             </div>
-          </Card>
+          </button>
         ))}
       </div>
     </div>

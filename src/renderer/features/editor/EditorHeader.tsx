@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from 'react'
 import {
   AlignLeft,
   BookOpen,
-  Check,
   Edit2,
   Maximize2,
   Minimize2,
@@ -14,7 +13,7 @@ import {
 } from 'lucide-react'
 import type { Chapter } from '../../../shared/project'
 import type { EditorPreferences, WritingTheme } from '../../types/editor'
-import { WindowControls } from '../../components/common/WindowControls'
+import { WindowControls, isWinUiHost } from '../../components/common/WindowControls'
 import { Button } from '@appica/ui-react/button'
 import { Input } from '@appica/ui-react/input'
 
@@ -74,7 +73,7 @@ export function EditorHeader({
       return
     }
 
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
       displayTitleRef.current = nextTitle
       setDisplayTitle(nextTitle)
       setTitleAnimation('')
@@ -107,12 +106,13 @@ export function EditorHeader({
   }
 
   return (
-    <div className="flex items-center justify-between px-8 py-3 border-b border-[#e5ddd3]/70 bg-[#faf8f5]/80 backdrop-blur-xs select-none">
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 sm:px-6 lg:px-8 py-3 border-b border-[#e5ddd3]/70 bg-[#faf8f5]/80 backdrop-blur-xs select-none shrink-0 min-w-0">
       {/* Chapter Title */}
-      <div className="flex items-center gap-3 flex-1 min-w-0">
+      <div className="flex items-center gap-3 flex-1 min-w-[140px]">
         {isEditingTitle ? (
           <Input
             autoFocus
+            inputSize="sm"
             value={titleValue}
             onChange={(e) => setTitleValue(e.target.value)}
             onBlur={handleTitleSubmit}
@@ -123,27 +123,27 @@ export function EditorHeader({
                 setIsEditingTitle(false)
               }
             }}
-            className="text-base font-bold font-serif text-[#2c2523] bg-white border border-[#2d6a4f] rounded-lg px-2.5 py-1 focus:outline-none focus:ring-2 focus:ring-[#2d6a4f]/20 w-80"
+            className="text-base font-bold font-serif text-[#2c2523] bg-white border border-[#2d6a4f] rounded-lg px-2.5 py-1 h-8 focus:outline-none focus:ring-2 focus:ring-[#2d6a4f]/20 w-full max-w-80 min-w-0"
           />
         ) : (
           <div
             onClick={() => setIsEditingTitle(true)}
-            className="group flex items-center gap-2 cursor-pointer py-1 px-2 -ml-2 rounded-lg hover:bg-[#efe6da]/60 transition-colors"
-            title="点击修改章节标题"
+            className="group flex items-center gap-2 cursor-pointer py-1 px-2 -ml-2 rounded-lg hover:bg-[#efe6da]/60 transition-colors min-w-0 max-w-full"
+            title={chapter?.title ? `${chapter.title}（点击修改章节标题）` : '点击修改章节标题'}
           >
-            <h1 className={`text-base font-bold font-serif text-[#2c2523] truncate text-states-swap ${titleAnimation}`}>
+            <h1 className={`text-base font-bold font-serif text-[#2c2523] block min-w-0 flex-1 truncate text-states-swap ${titleAnimation}`}>
               {displayTitle}
             </h1>
             <Edit2
               size={13}
-              className="text-[#baa997] opacity-0 group-hover:opacity-100 transition-opacity"
+              className="text-[#baa997] shrink-0 opacity-0 group-hover:opacity-100 transition-opacity"
             />
           </div>
         )}
       </div>
 
       {/* Editor Controls / Formatting Bar */}
-      <div className="flex items-center gap-1.5 shrink-0 text-[#7d6b59]">
+      <div className="flex items-center flex-wrap gap-1.5 shrink-0 max-w-full text-[#7d6b59]">
         {/* Font Family switch */}
         <Button
           variant="ghost"
@@ -153,7 +153,7 @@ export function EditorHeader({
               fontFamily: preferences.fontFamily === 'serif' ? 'sans' : 'serif'
             })
           }
-          className="px-2.5 py-1 text-xs rounded-lg hover:bg-[#efe6da] hover:text-[#2c2523] transition-colors flex items-center gap-1 h-auto"
+          className="px-2.5 py-1 text-xs rounded-lg hover:bg-[#efe6da] hover:text-[#2c2523] transition-colors flex items-center gap-1 h-auto whitespace-nowrap"
           title={`切换字体 (当前: ${preferences.fontFamily === 'serif' ? '出版宋体' : '黑体'})`}
         >
           <Type size={13} />
@@ -169,7 +169,7 @@ export function EditorHeader({
               indentParagraphs: !preferences.indentParagraphs
             })
           }
-          className={`px-2.5 py-1 text-xs rounded-lg transition-colors flex items-center gap-1 h-auto ${
+          className={`px-2.5 py-1 text-xs rounded-lg transition-colors flex items-center gap-1 h-auto whitespace-nowrap ${
             preferences.indentParagraphs
               ? 'bg-[#efe6da] text-[#2d6a4f] font-medium'
               : 'hover:bg-[#efe6da] hover:text-[#2c2523]'
@@ -186,7 +186,7 @@ export function EditorHeader({
             variant="ghost"
             size="sm"
             onClick={onFormatDocument}
-            className="px-2.5 py-1 text-xs rounded-lg hover:bg-[#efe6da] hover:text-[#2c2523] transition-colors flex items-center gap-1 h-auto"
+            className="px-2.5 py-1 text-xs rounded-lg hover:bg-[#efe6da] hover:text-[#2c2523] transition-colors flex items-center gap-1 h-auto whitespace-nowrap"
             title="一键正文智能排版 (两格缩进与清理冗余空行)"
           >
             <Sparkles size={13} className="text-[#b45309]" />
@@ -209,12 +209,12 @@ export function EditorHeader({
         )}
 
         {/* Theme toggle chips */}
-        <div className="flex items-center gap-0.5 bg-[#efe6da]/60 p-0.5 rounded-lg border border-[#dacdbe]/60">
+        <div className="flex items-center gap-0.5 bg-[#efe6da]/60 p-0.5 rounded-lg border border-[#dacdbe]/60 shrink-0">
           <Button
             variant="ghost"
             size="icon-sm"
             onClick={() => onPreferencesChange?.({ theme: 'light' })}
-            className={`p-1 rounded-md transition-colors ${
+            className={`size-6 p-1 rounded-md transition-colors ${
               preferences.theme === 'light' ? 'bg-white text-[#2c2523] shadow-xs' : 'text-[#7d6b59] hover:text-[#2c2523]'
             }`}
             title="明亮模式 (Light)"
@@ -226,7 +226,7 @@ export function EditorHeader({
             variant="ghost"
             size="icon-sm"
             onClick={() => onPreferencesChange?.({ theme: 'sepia' })}
-            className={`p-1 rounded-md transition-colors ${
+            className={`size-6 p-1 rounded-md transition-colors ${
               preferences.theme === 'sepia' ? 'bg-[#f4ecd8] text-[#433422] shadow-xs' : 'text-[#7d6b59] hover:text-[#2c2523]'
             }`}
             title="羊皮纸护眼模式 (Sepia)"
@@ -238,7 +238,7 @@ export function EditorHeader({
             variant="ghost"
             size="icon-sm"
             onClick={() => onPreferencesChange?.({ theme: 'dark' })}
-            className={`p-1 rounded-md transition-colors ${
+            className={`size-6 p-1 rounded-md transition-colors ${
               preferences.theme === 'dark' ? 'bg-[#26262d] text-[#f3f4f6] shadow-xs' : 'text-[#7d6b59] hover:text-[#2c2523]'
             }`}
             title="深夜暗黑模式 (Dark)"
@@ -248,14 +248,14 @@ export function EditorHeader({
           </Button>
         </div>
 
-        <div className="h-4 w-px bg-[#e5ddd3] mx-1" />
+        <div className="h-4 w-px bg-[#e5ddd3] mx-1 shrink-0" />
 
         {/* Zen Mode Button */}
         <Button
           variant="ghost"
           size="icon-sm"
           onClick={onToggleZenMode}
-          className={`p-1.5 rounded-lg transition-colors ${
+          className={`p-1.5 rounded-lg transition-colors shrink-0 ${
             isZenMode
               ? 'bg-[#2d6a4f] text-white'
               : 'hover:bg-[#efe6da] hover:text-[#2c2523]'
@@ -266,8 +266,8 @@ export function EditorHeader({
           {isZenMode ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
         </Button>
 
-        {isZenMode && (
-          <div className="zen-window-controls ml-2" data-testid="zen-window-controls">
+        {isZenMode && !isWinUiHost() && (
+          <div className="zen-window-controls ml-2 shrink-0" data-testid="zen-window-controls">
             <WindowControls />
           </div>
         )}

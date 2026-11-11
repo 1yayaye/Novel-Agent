@@ -19,6 +19,12 @@ describe('Novel Typesetting Utilities', () => {
     )
   })
 
+  it('formatNovelParagraphs omits literal indentation when CSS indentParagraphs is active', () => {
+    const raw = `　　已有双全角空格的段落。\n\n\n  普通前缀段落。`
+    const formatted = formatNovelParagraphs(raw, { indent: false })
+    expect(formatted).toBe(`已有双全角空格的段落。\n\n普通前缀段落。`)
+  })
+
   it('cleanRedundantBlankLines collapses multiple blank lines into standard single line breaks', () => {
     const messy = `第一段\n\n\n\n\n第二段\n\n\n第三段`
     const cleaned = cleanRedundantBlankLines(messy)

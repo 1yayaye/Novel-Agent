@@ -23,7 +23,7 @@ import {
   normalizeChinesePunctuation,
   cleanRedundantBlankLines
 } from '../../features/editor/novel-typesetting'
-import { WindowControls } from '../common/WindowControls'
+import { WindowControls, isWinUiHost } from '../common/WindowControls'
 import { Button } from '@appica/ui-react/button'
 import { NumberField } from '@appica/ui-react/number-field'
 
@@ -123,7 +123,11 @@ export function EditorToolbar({
           className="tool-btn highlight h-auto"
           title="一键小说排版 (每段缩进2格并整理空行)"
           disabled={isReadOnly}
-          onClick={() => onFormatDocument(formatNovelParagraphs)}
+          onClick={() =>
+            onFormatDocument((doc) =>
+              formatNovelParagraphs(doc, { indent: !preferences.indentParagraphs })
+            )
+          }
         >
           <Wand2 size={14} />
           <span>一键排版</span>
@@ -290,7 +294,7 @@ export function EditorToolbar({
         </Button>
       </div>
 
-      {isZenMode && (
+      {isZenMode && !isWinUiHost() && (
         <div className="zen-window-controls" data-testid="zen-window-controls">
           <WindowControls />
         </div>
