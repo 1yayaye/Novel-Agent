@@ -6,7 +6,6 @@ import { consistencySeverityLabel, consistencyIssueTypeLabel, consistencyStateLa
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@appica/ui-react/dialog'
 import { Button } from '@appica/ui-react/button'
 import { Badge } from '@appica/ui-react/badge'
-import { Card } from '@appica/ui-react/card'
 import { ScrollArea } from '@appica/ui-react/scroll-area'
 
 export function ConsistencyIssuesDialog({
@@ -65,7 +64,7 @@ export function ConsistencyIssuesDialog({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent frame={false} className="flex flex-col max-h-[85vh] sm:max-w-4xl" closeLabel="关闭">
+      <DialogContent frame={false} className="flex flex-col w-[min(92vw,896px)] max-h-[85vh] sm:max-w-4xl" closeLabel="关闭">
         <DialogHeader>
           <DialogTitle>故事一致性与矛盾检测</DialogTitle>
           <DialogDescription>
@@ -73,9 +72,9 @@ export function ConsistencyIssuesDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex items-center justify-between border-b border-[#e5ddd3] pb-2.5 text-xs px-6">
-          <div className="flex items-center gap-1.5">
-            <span className="font-bold text-[#7d6b59] mr-1">状态:</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 border-b border-[#e5ddd3] pb-2.5 text-xs px-6">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="shrink-0 whitespace-nowrap font-bold text-[#7d6b59] mr-1">状态:</span>
             {[
               { id: 'all', label: '全部' },
               { id: 'open', label: '待处理' },
@@ -88,7 +87,7 @@ export function ConsistencyIssuesDialog({
                 type="button"
                 variant={stateFilter === item.id ? 'primary' : 'ghost'}
                 size="sm"
-                className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
+                className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 font-medium transition-colors ${
                   stateFilter === item.id
                     ? 'bg-[#2d6a4f] text-white'
                     : 'bg-[#efe6da] text-[#7d6b59] hover:bg-[#e5ddd3]'
@@ -100,8 +99,8 @@ export function ConsistencyIssuesDialog({
             ))}
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <span className="font-bold text-[#7d6b59] mr-1">严重度:</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="shrink-0 whitespace-nowrap font-bold text-[#7d6b59] mr-1">严重度:</span>
             {[
               { id: 'all', label: '全部' },
               { id: 'high', label: '严重' },
@@ -113,7 +112,7 @@ export function ConsistencyIssuesDialog({
                 type="button"
                 variant={severityFilter === item.id ? 'primary' : 'ghost'}
                 size="sm"
-                className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
+                className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 font-medium transition-colors ${
                   severityFilter === item.id
                     ? 'bg-[#2c2523] text-white'
                     : 'bg-[#efe6da] text-[#7d6b59] hover:bg-[#e5ddd3]'
@@ -126,9 +125,9 @@ export function ConsistencyIssuesDialog({
           </div>
         </div>
 
-        {error && <p className="inline-error text-xs text-red-600 px-6">{error}</p>}
+        {error && <p className="inline-error text-xs text-red-600 mx-6 mt-2 shrink-0">{error}</p>}
 
-        <ScrollArea className="h-[460px] px-6">
+        <ScrollArea className="flex-1 min-h-0 px-6">
           {loading ? (
             <p className="p-12 text-center text-xs text-[#7d6b59]">加载中...</p>
           ) : issues.length === 0 ? (
@@ -143,10 +142,11 @@ export function ConsistencyIssuesDialog({
                 const chap = chapters.find((c) => c.id === issue.chapterId)
                 const evidence = issue.evidences[0]
                 return (
-                  <Card key={issue.id} className="flex flex-col gap-2.5 p-4 bg-white border-[#e5ddd3]">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
+                  <div key={issue.id} className="flex flex-col gap-2.5 rounded-xl border border-[#e5ddd3] bg-white p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
                         <Badge
+                          className="shrink-0"
                           variant={
                             issue.severity === 'high'
                               ? 'error'
@@ -157,45 +157,45 @@ export function ConsistencyIssuesDialog({
                         >
                           {consistencySeverityLabel[issue.severity]}
                         </Badge>
-                        <Badge variant="outline">
+                        <Badge variant="outline" className="shrink-0">
                           {consistencyIssueTypeLabel[issue.issueType]}
                         </Badge>
-                        <span className="text-xs font-semibold text-[#2c2523]">
+                        <span className="min-w-0 break-words text-xs font-semibold text-[#2c2523]">
                           {chap ? chap.title : `章节 (v${issue.chapterVersion})`}
                         </span>
-                        <Badge variant="secondary">
+                        <Badge variant="secondary" className="shrink-0">
                           {consistencyStateLabel[issue.state]}
                         </Badge>
                       </div>
-                      <span className="text-[11px] text-[#9c8874]">
+                      <span className="shrink-0 whitespace-nowrap text-[11px] text-[#9c8874]">
                         {formatDate(issue.createdAt)}
                       </span>
                     </div>
 
-                    <div className="text-xs leading-relaxed text-[#2c2523]">
+                    <div className="text-xs leading-relaxed text-[#2c2523] break-words">
                       <p className="m-0">{issue.description}</p>
                     </div>
 
                     {evidence && (
                       <div className="rounded-lg border border-[#e5ddd3] bg-[#faf8f5] p-2.5 text-xs text-[#7d6b59]">
                         <div className="flex items-center gap-1 text-[11px] font-medium text-[#9c8874] mb-1">
-                          <Bookmark size={12} />
+                          <Bookmark size={12} className="shrink-0" />
                           <span>
                             原文证据 (偏移量: {evidence.startOffset} - {evidence.endOffset})
                           </span>
                         </div>
-                        <blockquote className="m-0 italic text-[#54473b] font-serif">
+                        <blockquote className="m-0 italic text-[#54473b] font-serif break-words whitespace-pre-wrap">
                           "{evidence.excerpt}"
                         </blockquote>
                       </div>
                     )}
 
-                    <div className="flex items-center justify-between border-t border-[#f5efe6] pt-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#f5efe6] pt-2">
                       {evidence ? (
                         <Button
                           size="sm"
                           variant="ghost"
-                          className="h-7 text-xs text-[#2d6a4f]"
+                          className="h-7 text-xs text-[#2d6a4f] shrink-0"
                           onClick={() => {
                             onNavigateChapter(
                               issue.chapterId,
@@ -211,7 +211,7 @@ export function ConsistencyIssuesDialog({
                       ) : (
                         <div />
                       )}
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2 shrink-0">
                         {issue.state === 'open' && (
                           <>
                             <Button
@@ -250,14 +250,14 @@ export function ConsistencyIssuesDialog({
                         )}
                       </div>
                     </div>
-                  </Card>
+                  </div>
                 )
               })}
             </div>
           )}
         </ScrollArea>
 
-        <DialogFooter className="flex items-center justify-between border-t border-[#e5ddd3] pt-3 text-[11px] text-[#7d6b59]">
+        <DialogFooter className="sm:justify-between flex-wrap gap-2 shrink-0 border-t border-[#e5ddd3] pt-3 text-[11px] text-[#7d6b59]">
           <span>章节正文修改后，相关未处理问题将自动标记为已过时 (stale)</span>
           <Button variant="ghost" onClick={onClose}>
             关闭

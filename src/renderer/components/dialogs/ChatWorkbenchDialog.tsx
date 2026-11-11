@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
@@ -57,6 +57,7 @@ export function ChatWorkbenchDialog({
   chapters = [],
   activeChapterId,
   isReadOnly,
+  tourMode = false,
   onClose,
   onNavigateChapter,
   onInspectContext,
@@ -75,6 +76,7 @@ export function ChatWorkbenchDialog({
   chapters?: ChapterHeader[]
   activeChapterId?: string
   isReadOnly: boolean
+  tourMode?: boolean
   onClose: () => void
   onNavigateChapter?: (chapterId: string, startOffset?: number, length?: number) => void
   initialPrompt?: string
@@ -169,8 +171,11 @@ export function ChatWorkbenchDialog({
     }
   }, [sessionId])
 
-  const loadSessionDetails = useCallback(async (chatSessionId: string) => {
-    setLoadingMessages(true)
+  const loadSessionDetails = useCallback(async (chatSessionId: string, options?: { preserveScroll?: boolean }) => {
+    const preserveScroll = options?.preserveScroll ?? false
+    if (!preserveScroll) {
+      setLoadingMessages(true)
+    }
     try {
       const [msgList, sum] = await Promise.all([
         window.novelAgent.chat.listMessages({ sessionId, chatSessionId }),
@@ -181,12 +186,18 @@ export function ChatWorkbenchDialog({
       if (sum) {
         setSummaryDraft(sum.content)
       }
-      isNearBottomRef.current = true
-      window.setTimeout(() => triggerScroll('session_switch'), 0)
+      if (!preserveScroll) {
+        isNearBottomRef.current = true
+        window.setTimeout(() => triggerScroll('session_switch'), 0)
+      } else if (isNearBottomRef.current) {
+        window.setTimeout(() => triggerScroll('stream_delta'), 0)
+      }
     } catch (err) {
       setError(errorText(err, '加载消息记录失败'))
     } finally {
-      setLoadingMessages(false)
+      if (!preserveScroll) {
+        setLoadingMessages(false)
+      }
     }
   }, [sessionId, triggerScroll])
 
@@ -223,7 +234,7 @@ export function ChatWorkbenchDialog({
         streaming.flush()
         setIsStreaming(false)
         setStreamingMessageId(null)
-        void loadSessionDetails(selectedSessionId)
+        void loadSessionDetails(selectedSessionId, { preserveScroll: true })
       }
     })
 
@@ -426,7 +437,7 @@ export function ChatWorkbenchDialog({
       await window.novelAgent.chat.cancel({ sessionId, chatSessionId: selectedSessionId })
       setIsStreaming(false)
       streaming.flush()
-      await loadSessionDetails(selectedSessionId)
+      await loadSessionDetails(selectedSessionId, { preserveScroll: true })
     } catch (err) {
       setError(errorText(err, '取消生成失败'))
     }
@@ -484,8 +495,21 @@ export function ChatWorkbenchDialog({
     ? STAGES.findIndex((s) => s.id === currentSession.stage) + 1
     : 0
 
+  const newSessionChapterItems = useMemo(
+    () => ({
+      [NEW_CHAPTER_OPTION]: '➕ 新建新一章...',
+      ...Object.fromEntries(
+        localChapters.map((c, index) => {
+          const n = getChapterNumber(localChapters, index)
+          return [c.id, `${n === undefined ? '' : `第 ${n} 章: `}${c.title}`]
+        })
+      )
+    }),
+    [localChapters]
+  )
+
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
+    <Dialog open modal={!tourMode} disablePointerDismissal={tourMode} onOpenChange={(open) => { if (!open) onClose() }}>
       <DialogContent
         frame={false}
         className="chat-dialog flex flex-col w-[90vw] max-w-[90vw] h-[90vh] overflow-hidden"
@@ -495,14 +519,15 @@ export function ChatWorkbenchDialog({
         <div className="chat-layout">
           {/* Left Session Sidebar */}
           <aside className="chat-sidebar">
-            <div className="chat-sidebar-header">
-              <span id="chat-dialog-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <MessageSquare size={16} />项目问答与创作
+            <div className="chat-sidebar-header flex-wrap gap-2">
+              <span id="chat-dialog-title" className="flex items-center gap-1.5 min-w-0 truncate">
+                <MessageSquare size={16} className="shrink-0" />
+                <span className="truncate">项目问答与创作</span>
               </span>
               <Button
+                size="sm"
                 variant="ghost"
-                className="text-button"
-                style={{ fontSize: 12 }}
+                className="h-auto px-2 py-1 text-xs shrink-0 whitespace-nowrap"
                 disabled={isReadOnly}
                 onClick={() => {
                   const empty = localChapters.length === 0
@@ -527,12 +552,11 @@ export function ChatWorkbenchDialog({
             </div>
 
             {isCreatingSession && (
-              <div style={{ padding: '10px 12px', borderBottom: '1px solid #e2e8f0', background: '#f8fafc', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <Button
-                    variant="ghost"
-                    className={`tab-chip ${newSessionWorkflowType === 'creation_workflow' ? 'active' : ''}`}
-                    style={{ flex: 1, justifyContent: 'center', padding: '4px 6px', fontSize: 11 }}
+              <div className="flex flex-col gap-2 border-b border-[#e2e8f0] bg-[#f8fafc] px-3 py-2.5 shrink-0">
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    className={`tab-chip flex-1 justify-center text-[11px] whitespace-nowrap ${newSessionWorkflowType === 'creation_workflow' ? 'active' : ''}`}
                     onClick={() => {
                       setNewSessionWorkflowType('creation_workflow')
                       if (localChapters.length === 0) {
@@ -544,28 +568,27 @@ export function ChatWorkbenchDialog({
                     }}
                   >
                     创作工作流
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    className={`tab-chip ${newSessionWorkflowType === 'free_chat' ? 'active' : ''}`}
-                    style={{ flex: 1, justifyContent: 'center', padding: '4px 6px', fontSize: 11 }}
+                  </button>
+                  <button
+                    type="button"
+                    className={`tab-chip flex-1 justify-center text-[11px] whitespace-nowrap ${newSessionWorkflowType === 'free_chat' ? 'active' : ''}`}
                     onClick={() => {
                       setNewSessionWorkflowType('free_chat')
                       if (!hasCustomSessionTitle) setNewSessionTitle('')
                     }}
                   >
                     普通问答
-                  </Button>
+                  </button>
                 </div>
 
                 {newSessionWorkflowType === 'creation_workflow' && (
                   <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
-                      <label style={{ fontSize: 11, color: '#64748b' }}>目标章节{isCreatingNewChapter ? ' (新建)' : ''}</label>
+                    <div className="flex flex-wrap items-center justify-between gap-1 mb-0.5">
+                      <label className="text-[11px] text-[#64748b]">目标章节{isCreatingNewChapter ? ' (新建)' : ''}</label>
                       <Button
+                        size="sm"
                         variant="ghost"
-                        className="text-button"
-                        style={{ fontSize: 11 }}
+                        className="h-auto px-1.5 py-0.5 text-[11px] whitespace-nowrap shrink-0"
                         disabled={localChapters.length === 0}
                         onClick={() => {
                           if (isCreatingNewChapter) {
@@ -591,11 +614,12 @@ export function ChatWorkbenchDialog({
                           setNewChapterTitleDraft(value)
                           if (!hasCustomSessionTitle) setNewSessionTitle(`创作：${value.trim() || defaultNewChapterTitle}`)
                         }}
-                        style={{ width: '100%', padding: '4px 6px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: 12, background: '#fff' }}
+                        className="w-full rounded border border-[#cbd5e1] bg-white px-1.5 py-1 text-xs"
                       />
                     ) : (
                       <Select
                         value={newSessionChapterId}
+                        items={newSessionChapterItems}
                         onValueChange={(value) => {
                           if (!value) return
                           const valStr = String(value)
@@ -610,8 +634,8 @@ export function ChatWorkbenchDialog({
                           }
                         }}
                       >
-                        <SelectTrigger style={{ width: '100%', padding: '4px 6px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: 12, background: '#fff' }}>
-                          <SelectValue />
+                        <SelectTrigger className="w-full min-w-0 rounded border border-[#cbd5e1] bg-white px-2 py-1 text-xs">
+                          <SelectValue placeholder="选择章节..." />
                         </SelectTrigger>
                         <SelectContent>
                           {localChapters.map((c, index) => {
@@ -642,20 +666,20 @@ export function ChatWorkbenchDialog({
                     if (e.key === 'Enter') void handleCreateSession()
                     if (e.key === 'Escape') setIsCreatingSession(false)
                   }}
-                  style={{ width: '100%', padding: '5px 8px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: 12 }}
+                  className="w-full rounded border border-[#cbd5e1] bg-white px-2 py-1 text-xs"
                 />
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-                  <Button variant="ghost" className="text-button" style={{ fontSize: 11 }} onClick={() => setIsCreatingSession(false)}>取消</Button>
-                  <Button variant="primary" className="primary-button" style={{ fontSize: 11, padding: '3px 10px' }} disabled={actionLoading} onClick={() => void handleCreateSession()}>{actionLoading ? '创建中...' : '创建'}</Button>
+                <div className="flex justify-end gap-1.5">
+                  <Button size="sm" variant="ghost" className="h-auto px-2 py-1 text-[11px]" onClick={() => setIsCreatingSession(false)}>取消</Button>
+                  <Button size="sm" variant="primary" className="h-auto px-2.5 py-1 text-[11px]" disabled={actionLoading} onClick={() => void handleCreateSession()}>{actionLoading ? '创建中...' : '创建'}</Button>
                 </div>
               </div>
             )}
 
             <div className="chat-sidebar-list">
               {loadingSessions ? (
-                <div style={{ padding: 16, fontSize: 12, color: '#94a3b8' }}>正在加载会话...</div>
+                <div className="p-4 text-xs text-[#94a3b8]">正在加载会话...</div>
               ) : sessions.length === 0 ? (
-                <div style={{ padding: 16, fontSize: 12, color: '#94a3b8', textAlign: 'center' }}>
+                <div className="p-4 text-xs text-[#94a3b8] text-center">
                   暂无问答会话<br />点击上方新建开始创作
                 </div>
               ) : (
@@ -668,22 +692,22 @@ export function ChatWorkbenchDialog({
                     }}
                   >
                     <div className="chat-session-info">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <div className="flex items-center gap-1.5 min-w-0">
                         {sess.workflowType === 'creation_workflow' ? (
-                          <span style={{ fontSize: 10, background: '#dcfce7', color: '#166534', padding: '1px 4px', borderRadius: 3, fontWeight: 600 }}>
+                          <span className="shrink-0 whitespace-nowrap rounded-[3px] bg-[#dcfce7] px-1 py-px text-[10px] font-semibold text-[#166534]">
                             创作
                           </span>
                         ) : (
-                          <span style={{ fontSize: 10, background: '#f1f5f9', color: '#475569', padding: '1px 4px', borderRadius: 3 }}>
+                          <span className="shrink-0 whitespace-nowrap rounded-[3px] bg-[#f1f5f9] px-1 py-px text-[10px] text-[#475569]">
                             问答
                           </span>
                         )}
-                        <span className="chat-session-title">{sess.title}</span>
+                        <span className="chat-session-title truncate" title={sess.title}>{sess.title}</span>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 }}>
-                        <span className="chat-session-date">{formatDate(sess.updatedAt)}</span>
+                      <div className="flex items-center justify-between gap-1 mt-0.5 min-w-0">
+                        <span className="chat-session-date truncate">{formatDate(sess.updatedAt)}</span>
                         {sess.stage && (
-                          <span style={{ fontSize: 10, color: '#059669', fontWeight: 500 }}>
+                          <span className="shrink-0 whitespace-nowrap text-[10px] font-medium text-[#059669]">
                             {sess.stage === 'direction' && '1.方向'}
                             {sess.stage === 'chapter_outline' && '2.大纲'}
                             {sess.stage === 'content' && '3.正文'}
@@ -707,24 +731,24 @@ export function ChatWorkbenchDialog({
 
           {/* Right Main Chat Area */}
           <main className="chat-main">
-            <header className="chat-header-bar">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <strong style={{ fontSize: 15, color: '#1e293b' }}>
+            <header className="chat-header-bar flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0 flex-1">
+                <strong className="text-[15px] text-[#1e293b] truncate max-w-full" title={currentSession?.title}>
                   {currentSession ? currentSession.title : '请选择或创建会话'}
                 </strong>
                 {currentSession && (
-                  <span style={{ fontSize: 11, color: '#94a3b8' }}>
+                  <span className="text-[11px] text-[#94a3b8] min-w-0 truncate">
                     v{currentSession.version} · {messages.length} 条对话
                     {targetChapter && ` · 目标: ${targetChapterNumber === undefined ? targetChapter.title : `第${targetChapterNumber}章「${targetChapter.title}」`}`}
                   </span>
                 )}
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div className="flex items-center gap-2 shrink-0">
                 {currentSession && messages.length >= 6 && (
                   <Button
+                    size="sm"
                     variant="ghost"
-                    className="text-button"
-                    style={{ fontSize: 12, color: '#b45309' }}
+                    className="h-auto px-2 py-1 text-xs text-[#b45309] whitespace-nowrap shrink-0"
                     disabled={actionLoading || isStreaming}
                     onClick={() => void handleCompactSession()}
                     title="压缩较早的历史对话生成滚动事实摘要"
@@ -738,21 +762,16 @@ export function ChatWorkbenchDialog({
 
             {/* Creation Workflow Stage Stepper Bar */}
             {currentSession?.workflowType === 'creation_workflow' && (
-              <div className="workflow-stepper-bar" style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', padding: '8px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, overflowX: 'auto' }}>
+              <div className="workflow-stepper-bar flex flex-wrap items-center justify-between gap-2 border-b border-[#e2e8f0] bg-[#f8fafc] px-5 py-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                   {STAGES.map((st, idx) => {
                     const isActive = currentSession.stage === st.id
                     const isPassed = currentStageIndex > st.index
                     return (
-                      <div key={st.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <div key={st.id} className="flex items-center gap-1.5 shrink-0">
                         <div
+                          className="flex items-center gap-1 rounded-xl px-2.5 py-0.5 text-xs whitespace-nowrap"
                           style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 5,
-                            padding: '3px 10px',
-                            borderRadius: 12,
-                            fontSize: 12,
                             fontWeight: isActive ? 700 : 500,
                             background: isActive ? '#2d5a27' : isPassed ? '#e8efe5' : '#f1f5f9',
                             color: isActive ? '#ffffff' : isPassed ? '#2d5a27' : '#94a3b8',
@@ -763,7 +782,7 @@ export function ChatWorkbenchDialog({
                           <span>{st.label.replace(/^\d+\.\s*/, '')}</span>
                         </div>
                         {idx < STAGES.length - 1 && (
-                          <ChevronRight size={12} style={{ color: '#cbd5e1' }} />
+                          <ChevronRight size={12} className="text-[#cbd5e1] shrink-0" />
                         )}
                       </div>
                     )
@@ -771,12 +790,12 @@ export function ChatWorkbenchDialog({
                 </div>
 
                 {/* Stage Action Controls */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
                   {currentSession.stage === 'direction' && (
                     <Button
+                      size="sm"
                       variant="primary"
-                      className="primary-button"
-                      style={{ fontSize: 12, padding: '4px 10px' }}
+                      className="h-auto px-2.5 py-1 text-xs whitespace-nowrap shrink-0"
                       disabled={actionLoading || isStreaming || isReadOnly}
                       onClick={() => void handleUpdateStage('chapter_outline')}
                       title="方向确认完毕，推进至章大纲规划阶段"
@@ -787,29 +806,29 @@ export function ChatWorkbenchDialog({
                   )}
 
                   {currentSession.stage === 'chapter_outline' && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <Button
+                        size="sm"
                         variant="ghost"
-                        className="text-button"
-                        style={{ fontSize: 11, color: '#4b5563', padding: '4px 8px' }}
+                        className="h-auto px-2 py-1 text-[11px] text-[#4b5563] whitespace-nowrap shrink-0"
                         disabled={actionLoading || isStreaming || isReadOnly}
                         onClick={() => void handleUpdateStage('direction')}
                       >
                         <RotateCcw size={12} />返回方向
                       </Button>
                       <Button
+                        size="sm"
                         variant="ghost"
-                        className="text-button"
-                        style={{ fontSize: 12, color: '#059669', padding: '4px 8px' }}
+                        className="h-auto px-2 py-1 text-xs text-[#059669] whitespace-nowrap shrink-0"
                         onClick={() => onOpenOutlineEditor?.(currentSession.targetChapterId || undefined)}
                         title="打开三层大纲编辑器"
                       >
                         <Compass size={13} />编辑大纲
                       </Button>
                       <Button
+                        size="sm"
                         variant="primary"
-                        className="primary-button"
-                        style={{ fontSize: 12, padding: '4px 10px' }}
+                        className="h-auto px-2.5 py-1 text-xs whitespace-nowrap shrink-0"
                         disabled={actionLoading || isStreaming || isReadOnly}
                         onClick={() => void handleConfirmOutlineAndEnterContent()}
                       >
@@ -819,28 +838,28 @@ export function ChatWorkbenchDialog({
                   )}
 
                   {currentSession.stage === 'content' && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <Button
+                        size="sm"
                         variant="ghost"
-                        className="text-button"
-                        style={{ fontSize: 11, color: '#4b5563', padding: '4px 8px' }}
+                        className="h-auto px-2 py-1 text-[11px] text-[#4b5563] whitespace-nowrap shrink-0"
                         disabled={actionLoading || isStreaming || isReadOnly}
                         onClick={() => void handleUpdateStage('chapter_outline')}
                       >
                         <RotateCcw size={12} />重修大纲
                       </Button>
                       <Button
+                        size="sm"
                         variant="ghost"
-                        className="text-button"
-                        style={{ fontSize: 12, color: '#2563eb', padding: '4px 8px' }}
+                        className="h-auto px-2 py-1 text-xs text-[#2563eb] whitespace-nowrap shrink-0"
                         onClick={() => onOpenCandidateReview?.()}
                       >
                         <GitCompare size={13} />差异审阅
                       </Button>
                       <Button
+                        size="sm"
                         variant="primary"
-                        className="primary-button"
-                        style={{ fontSize: 12, padding: '4px 10px' }}
+                        className="h-auto px-2.5 py-1 text-xs whitespace-nowrap shrink-0"
                         disabled={actionLoading || isStreaming || isReadOnly}
                         onClick={() => {
                           onOpenContextPreview?.(
@@ -856,9 +875,9 @@ export function ChatWorkbenchDialog({
                         <Sparkles size={13} />生成正文候选
                       </Button>
                       <Button
+                        size="sm"
                         variant="ghost"
-                        className="text-button"
-                        style={{ fontSize: 11, color: '#166534', padding: '4px 8px' }}
+                        className="h-auto px-2 py-1 text-[11px] text-[#166534] whitespace-nowrap shrink-0"
                         disabled={actionLoading || isStreaming || isReadOnly}
                         onClick={() => void handleUpdateStage('reviewed')}
                       >
@@ -868,14 +887,14 @@ export function ChatWorkbenchDialog({
                   )}
 
                   {currentSession.stage === 'reviewed' && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span style={{ fontSize: 11, background: '#dcfce7', color: '#166534', padding: '2px 8px', borderRadius: 4, fontWeight: 600 }}>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="shrink-0 whitespace-nowrap rounded bg-[#dcfce7] px-2 py-0.5 text-[11px] font-semibold text-[#166534]">
                         ✓ 本章已审阅完成
                       </span>
                       <Button
+                        size="sm"
                         variant="ghost"
-                        className="text-button"
-                        style={{ fontSize: 11, color: '#2563eb', padding: '4px 8px' }}
+                        className="h-auto px-2 py-1 text-[11px] text-[#2563eb] whitespace-nowrap shrink-0"
                         disabled={actionLoading || isStreaming || isReadOnly}
                         onClick={() => void handleUpdateStage('content')}
                       >
@@ -889,22 +908,22 @@ export function ChatWorkbenchDialog({
 
             {/* Rolling Summary Strip */}
             {summary && summary.content && (
-              <div className="chat-summary-strip">
-                <div className="chat-summary-header">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }} onClick={() => setShowSummaryBox((prev) => !prev)}>
-                    {showSummaryBox ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              <div className="chat-summary-strip max-h-28 overflow-y-auto shrink-0">
+                <div className="chat-summary-header flex-wrap gap-2">
+                  <div className="flex items-center gap-1.5 cursor-pointer min-w-0 flex-wrap" onClick={() => setShowSummaryBox((prev) => !prev)}>
+                    {showSummaryBox ? <ChevronUp size={14} className="shrink-0" /> : <ChevronDown size={14} className="shrink-0" />}
                     <span>会话滚动记忆与摘要 (v{summary.version})</span>
                     {summary.authorEdited && (
-                      <span style={{ fontSize: 11, background: '#fef3c7', padding: '1px 6px', borderRadius: 4, color: '#b45309', border: '1px solid #fde68a' }}>
+                      <span className="shrink-0 whitespace-nowrap rounded border border-[#fde68a] bg-[#fef3c7] px-1.5 py-px text-[11px] text-[#b45309]">
                         作者已修订保护
                       </span>
                     )}
                   </div>
                   {!isEditingSummary ? (
                     <Button
+                      size="sm"
                       variant="ghost"
-                      className="text-button"
-                      style={{ fontSize: 11, color: '#92400e' }}
+                      className="h-auto px-2 py-0.5 text-[11px] text-[#92400e] shrink-0 whitespace-nowrap"
                       disabled={isReadOnly}
                       onClick={() => {
                         setSummaryDraft(summary.content)
@@ -914,9 +933,9 @@ export function ChatWorkbenchDialog({
                       <Pencil size={12} />编辑备忘
                     </Button>
                   ) : (
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <Button variant="ghost" className="text-button" style={{ fontSize: 11 }} onClick={() => setIsEditingSummary(false)}>取消</Button>
-                      <Button variant="primary" className="primary-button" style={{ fontSize: 11, padding: '2px 8px' }} onClick={() => void handleSaveSummary()}>保存修订</Button>
+                    <div className="flex gap-1.5 shrink-0">
+                      <Button size="sm" variant="ghost" className="h-auto px-2 py-0.5 text-[11px]" onClick={() => setIsEditingSummary(false)}>取消</Button>
+                      <Button size="sm" variant="primary" className="h-auto px-2 py-0.5 text-[11px]" onClick={() => void handleSaveSummary()}>保存修订</Button>
                     </div>
                   )}
                 </div>
@@ -926,10 +945,10 @@ export function ChatWorkbenchDialog({
                     <Textarea
                       value={summaryDraft}
                       onChange={(e) => setSummaryDraft(e.target.value)}
-                      style={{ width: '100%', minHeight: 80, padding: 8, borderRadius: 4, border: '1px solid #fde68a', fontSize: 12, fontFamily: 'monospace' }}
+                      className="mt-1.5 w-full min-h-20 rounded border border-[#fde68a] bg-white p-2 font-mono text-xs"
                     />
                   ) : (
-                    <div className="chat-summary-content">
+                    <div className="chat-summary-content whitespace-pre-wrap break-words">
                       {summary.content}
                     </div>
                   )
@@ -938,7 +957,7 @@ export function ChatWorkbenchDialog({
             )}
 
             {error && (
-              <div style={{ padding: '6px 20px', background: '#fef2f2', borderBottom: '1px solid #fecaca', color: '#b91c1c', fontSize: 12 }}>
+              <div className="shrink-0 border-b border-[#fecaca] bg-[#fef2f2] px-5 py-1.5 text-xs text-[#b91c1c] break-words">
                 {error}
               </div>
             )}
@@ -946,19 +965,19 @@ export function ChatWorkbenchDialog({
             {/* Message List */}
             <div className="chat-messages-container" ref={messagesContainerRef} onScroll={handleScroll}>
               {loadingMessages ? (
-                <div style={{ padding: 40, textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>
+                <div className="p-10 text-center text-[#94a3b8] text-[13px]">
                   正在加载对话记录...
                 </div>
               ) : !selectedSessionId ? (
-                <div style={{ padding: 60, textAlign: 'center', color: '#94a3b8' }}>
-                  <MessageSquare size={36} style={{ margin: '0 auto 12px', opacity: 0.4 }} />
+                <div className="p-14 text-center text-[#94a3b8]">
+                  <MessageSquare size={36} className="mx-auto mb-3 opacity-40" />
                   <p>请在左侧选择一个会话或新建会话开始提问</p>
                 </div>
               ) : messages.length === 0 && !isStreaming ? (
-                <div style={{ padding: 60, textAlign: 'center', color: '#94a3b8' }}>
-                  <Bot size={36} style={{ margin: '0 auto 12px', opacity: 0.4, color: '#059669' }} />
+                <div className="p-14 text-center text-[#94a3b8]">
+                  <Bot size={36} className="mx-auto mb-3 opacity-40 text-[#059669]" />
                   <h3>{currentSession?.workflowType === 'creation_workflow' ? '与 AI 协作规划当前章节' : '向 AI 助手提问小说内容'}</h3>
-                  <p style={{ fontSize: 13, marginTop: 4 }}>
+                  <p className="text-[13px] mt-1">
                     {currentSession?.workflowType === 'creation_workflow' ? '先确认方向，再规划章大纲；确认大纲后生成正文候选，由作者审阅并写回。' : '系统会装配正文片段、设定库与作者规则，区分已有事实与创作建议并提供引用来源。'}
                   </p>
                 </div>
@@ -970,7 +989,7 @@ export function ChatWorkbenchDialog({
                         {msg.role === 'user' ? <User size={16} /> : <Bot size={16} />}
                       </div>
                       <div className={`chat-bubble ${msg.role}`}>
-                        <div className="chat-message-text">
+                        <div className="chat-message-text whitespace-pre-wrap break-words">
                           {msg.content}
                           {msg.state === 'streaming' && msg.id === streamingMessageId && (
                             <StreamingText text={streaming.value.slice(msg.content.length)} />
@@ -980,7 +999,7 @@ export function ChatWorkbenchDialog({
                         {/* Citations list */}
                         {msg.role === 'assistant' && msg.citations && msg.citations.length > 0 && (
                           <div className="chat-citations-list">
-                            <span style={{ fontSize: 11, color: '#64748b', marginRight: 2 }}>参考来源:</span>
+                            <span className="text-[11px] text-[#64748b] mr-0.5">参考来源:</span>
                             {msg.citations.map((c) => (
                               <span
                                 key={`${c.citationNumber}-${c.sourceId}`}
@@ -1000,18 +1019,18 @@ export function ChatWorkbenchDialog({
 
                         <div className="chat-message-meta">
                           <span>{formatDate(msg.createdAt)}</span>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <div className="flex flex-wrap items-center gap-2">
                             {currentSession?.workflowType === 'creation_workflow' && currentSession.stage === 'chapter_outline' && msg.role === 'assistant' && msg.state === 'completed' && msg.contextPackageId && (
-                              <Button variant="ghost" className="text-button" style={{ fontSize: 11, color: '#059669', padding: 0 }} disabled={actionLoading || isStreaming || isReadOnly} onClick={() => void handleSaveOutlineDraft(msg)} title="将当前章大纲回复保存为草稿，待作者编辑与确认"><FileEdit size={11} />保存为章大纲草稿</Button>
+                              <Button size="sm" variant="ghost" className="h-auto p-0 text-[11px] text-[#059669] whitespace-nowrap" disabled={actionLoading || isStreaming || isReadOnly} onClick={() => void handleSaveOutlineDraft(msg)} title="将当前章大纲回复保存为草稿，待作者编辑与确认"><FileEdit size={11} />保存为章大纲草稿</Button>
                             )}
                             {msg.tokenCount && (
                               <span>~{msg.tokenCount} tokens</span>
                             )}
                             {msg.contextPackageId && (
                               <Button
+                                size="sm"
                                 variant="ghost"
-                                className="text-button"
-                                style={{ fontSize: 11, color: '#2563eb', padding: 0 }}
+                                className="h-auto p-0 text-[11px] text-[#2563eb] whitespace-nowrap"
                                 onClick={() => onInspectContext?.(msg.contextPackageId!)}
                                 title="查看本次问答装配的不可变上下文证据包"
                               >
@@ -1019,10 +1038,10 @@ export function ChatWorkbenchDialog({
                               </Button>
                             )}
                             {msg.state === 'cancelled' && (
-                              <span style={{ color: '#94a3b8' }}>[已取消]</span>
+                              <span className="text-[#94a3b8]">[已取消]</span>
                             )}
                             {msg.state === 'failed' && (
-                              <span style={{ color: '#ef4444' }}>[生成失败]</span>
+                              <span className="text-[#ef4444]">[生成失败]</span>
                             )}
                           </div>
                         </div>
@@ -1037,7 +1056,7 @@ export function ChatWorkbenchDialog({
                         <Bot size={16} />
                       </div>
                       <div className="chat-bubble assistant">
-                        <div className="chat-message-text">
+                        <div className="chat-message-text whitespace-pre-wrap break-words">
                           <StreamingText text={streaming.value} />
                         </div>
                         <div className="chat-message-meta">

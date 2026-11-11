@@ -47,10 +47,10 @@ describe('Ticket 04: AI Chat Stream Smooth Scroll & Anti-Hijack Tracking', () =>
       force: false
     })
 
-    // 3. User sends a new message while scrolled up -> forces smooth scroll to bottom
+    // 3. User sends a new message while scrolled up -> forces immediate scroll to bottom without smooth scroll race
     expect(decideScrollBehavior('user_send', false)).toEqual({
       shouldScroll: true,
-      behavior: 'smooth',
+      behavior: 'auto',
       force: true
     })
 

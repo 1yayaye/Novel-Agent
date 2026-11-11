@@ -11,7 +11,13 @@ import { Textarea } from '@appica/ui-react/textarea'
 import { StreamingText } from '../ai/StreamingText'
 import { ApprovalCard } from '../ai/ApprovalCard'
 import { useStreamThrottle } from '../../hooks/useStreamThrottle'
-import { computeProportionalScroll, renderDeleteHunkPreview } from '../../utils/diffScrollSync'
+import {
+  clearScrollSyncLock,
+  computeProportionalScroll,
+  createScrollSyncState,
+  renderDeleteHunkPreview,
+  syncPanelScroll
+} from '../../utils/diffScrollSync'
 
 export function CandidateReviewDialog({
   sessionId,
@@ -42,44 +48,37 @@ export function CandidateReviewDialog({
   const leftPanelRef = useRef<HTMLDivElement | null>(null)
   const rightPanelRef = useRef<HTMLDivElement | null>(null)
   const isSyncingScrollRef = useRef(false)
+  const scrollSyncStateRef = useRef(createScrollSyncState())
+
+  useEffect(() => {
+    return () => clearScrollSyncLock(scrollSyncStateRef.current, isSyncingScrollRef)
+  }, [])
 
   const handleLeftScroll = useCallback(() => {
-    if (isSyncingScrollRef.current) return
     const left = leftPanelRef.current
     const right = rightPanelRef.current
     if (!left || !right) return
 
-    const targetTop = computeProportionalScroll({
-      sourceScrollTop: left.scrollTop,
-      sourceScrollHeight: left.scrollHeight,
-      sourceClientHeight: left.clientHeight,
-      targetScrollHeight: right.scrollHeight,
-      targetClientHeight: right.clientHeight
-    })
-    isSyncingScrollRef.current = true
-    right.scrollTop = targetTop
-    requestAnimationFrame(() => {
-      isSyncingScrollRef.current = false
+    syncPanelScroll({
+      side: 'left',
+      source: left,
+      target: right,
+      state: scrollSyncStateRef.current,
+      isSyncingFlag: isSyncingScrollRef
     })
   }, [])
 
   const handleRightScroll = useCallback(() => {
-    if (isSyncingScrollRef.current) return
     const left = leftPanelRef.current
     const right = rightPanelRef.current
     if (!left || !right) return
 
-    const targetTop = computeProportionalScroll({
-      sourceScrollTop: right.scrollTop,
-      sourceScrollHeight: right.scrollHeight,
-      sourceClientHeight: right.clientHeight,
-      targetScrollHeight: left.scrollHeight,
-      targetClientHeight: left.clientHeight
-    })
-    isSyncingScrollRef.current = true
-    left.scrollTop = targetTop
-    requestAnimationFrame(() => {
-      isSyncingScrollRef.current = false
+    syncPanelScroll({
+      side: 'right',
+      source: right,
+      target: left,
+      state: scrollSyncStateRef.current,
+      isSyncingFlag: isSyncingScrollRef
     })
   }, [])
 
@@ -276,6 +275,9 @@ export function CandidateReviewDialog({
       }
     : { total: 0, selected: 0 }
 
+  // Keep computeProportionalScroll referenced for proportional diff scroll alignment
+  void computeProportionalScroll
+
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
       <DialogContent
@@ -296,20 +298,20 @@ export function CandidateReviewDialog({
 
         {/* Status Warning Bar */}
         {isStale && (
-          <div style={{ background: '#fff7ed', borderBottom: '1px solid #fed7aa', color: '#c2410c', padding: '8px 16px', display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 500 }}>
-            <AlertTriangle size={16} />
+          <div className="shrink-0" style={{ background: '#fff7ed', borderBottom: '1px solid #fed7aa', color: '#c2410c', padding: '8px 16px', display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 500 }}>
+            <AlertTriangle size={16} className="shrink-0" />
             <span>候选已过期：目标章节正文在生成后已被修改，禁止写回正文。请重新生成或比对。</span>
           </div>
         )}
         {candidateDetail?.state === 'failed' && (
-          <div style={{ background: '#fef2f2', borderBottom: '1px solid #fecaca', color: '#991b1b', padding: '8px 16px', display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-            <AlertCircle size={16} />
+          <div className="shrink-0" style={{ background: '#fef2f2', borderBottom: '1px solid #fecaca', color: '#991b1b', padding: '8px 16px', display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+            <AlertCircle size={16} className="shrink-0" />
             <span>生成失败：网络或协议异常，已保留已生成的文本内容（只读不可写回）。</span>
           </div>
         )}
         {candidateDetail?.state === 'cancelled' && (
-          <div style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', padding: '8px 16px', display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-            <Clock size={16} />
+          <div className="shrink-0" style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', padding: '8px 16px', display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+            <Clock size={16} className="shrink-0" />
             <span>生成已中止：点击下方「保留草稿」可恢复并进入审阅写回流程。</span>
           </div>
         )}
@@ -327,25 +329,25 @@ export function CandidateReviewDialog({
                 <p className="empty-hint" style={{ padding: 12 }}>暂无候选版本</p>
               ) : (
                 candidates.map((c) => (
-                  <Button
+                  <button
+                    type="button"
                     key={c.id}
-                    variant="ghost"
                     className={`candidate-card ${c.id === selectedCandidateId ? 'active' : ''}`}
                     onClick={() => setSelectedCandidateId(c.id)}
                   >
-                    <div className="candidate-card-header">
-                      <span style={{ fontSize: 12, fontWeight: 600 }}>
+                    <div className="candidate-card-header min-w-0">
+                      <span className="text-xs font-semibold min-w-0 truncate text-[#2c2523]">
                         {c.taskType ? taskTypeLabel[c.taskType] || c.taskType : '正文候选'}
                       </span>
                       <span className={`candidate-badge ${c.state}`}>{c.state}</span>
                     </div>
-                    <span style={{ fontSize: 11, color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <span className="block w-full min-w-0 truncate text-[11px] text-[#64748b]">
                       {c.previewExcerpt || '无正文'}
                     </span>
-                    <span style={{ fontSize: 10, color: '#94a3b8' }}>
+                    <span className="text-[10px] text-[#94a3b8]">
                       {formatDate(c.createdAt)} · v{c.version}
                     </span>
-                  </Button>
+                  </button>
                 ))
               )}
             </div>
@@ -354,39 +356,39 @@ export function CandidateReviewDialog({
           {/* Main Diff & Review Area */}
           <main className="candidate-split-view">
             {isStreaming ? (
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: 20 }}>
-                <div className="streaming-banner">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <RotateCw className="spin" size={15} />
+              <div className="flex flex-1 min-h-0 flex-col p-5 overflow-hidden">
+                <div className="streaming-banner flex-wrap">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <RotateCw className="spin shrink-0" size={15} />
                     <span>AI 正在流式打字生成中... (已接收 {streaming.value.length} 字)</span>
                   </div>
                   <Button
                     type="button"
+                    size="sm"
                     variant="ghost"
-                    className="text-button"
-                    style={{ color: '#b91c1c', fontSize: 12 }}
+                    className="h-auto px-2 py-1 text-xs text-[#b91c1c] shrink-0"
                     onClick={() => void handleCancelStreaming()}
                   >
                     <Square size={13} />中止生成
                   </Button>
                 </div>
-                <div className="streaming-typing-area" style={{ marginTop: 12, flex: 1 }}>
+                <div className="streaming-typing-area mt-3">
                   <StreamingText text={streaming.value} />
                 </div>
               </div>
             ) : !candidateDetail ? (
-              <div className="empty-copy" style={{ textAlign: 'center', padding: '120px 0' }}>
+              <div className="empty-copy text-center py-28">
                 <p>请选择一个候选版本查看差异</p>
               </div>
             ) : isEditingDraft ? (
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: 20 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                  <span style={{ fontSize: 13, fontWeight: 600, color: '#1f2937' }}>
+              <div className="flex flex-1 min-h-0 flex-col p-5 overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 shrink-0">
+                  <span className="text-[13px] font-semibold text-[#1f2937]">
                     编辑 AI 候选草稿（编辑后将重新计算两级差异，清除旧勾选）:
                   </span>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <Button type="button" variant="ghost" className="text-button" onClick={() => setIsEditingDraft(false)}>取消</Button>
-                    <Button type="button" className="primary-button" disabled={actionLoading || !editingText.trim()} onClick={() => void handleUpdateText()}>
+                  <div className="flex gap-2 shrink-0">
+                    <Button type="button" size="sm" variant="ghost" onClick={() => setIsEditingDraft(false)}>取消</Button>
+                    <Button type="button" size="sm" disabled={actionLoading || !editingText.trim()} onClick={() => void handleUpdateText()}>
                       <Check size={14} />重算差异
                     </Button>
                   </div>
@@ -394,7 +396,7 @@ export function CandidateReviewDialog({
                 <Textarea
                   value={editingText}
                   onChange={(e) => setEditingText(e.target.value)}
-                  style={{ flex: 1, width: '100%', padding: 14, fontFamily: '"Noto Serif SC", serif', fontSize: 15, lineHeight: 1.8, border: '1px solid #cbd5e1', borderRadius: 4 }}
+                  className="flex-1 min-h-0 w-full resize-none rounded border border-[#cbd5e1] p-3.5 font-serif text-[15px] leading-[1.8]"
                 />
               </div>
             ) : (
@@ -404,17 +406,17 @@ export function CandidateReviewDialog({
                   <span>
                     差异块：共 <strong>{hunkStats.total}</strong> 处，已采纳 <strong>{hunkStats.selected}</strong> 处
                   </span>
-                  <span style={{ color: '#94a3b8' }}>|</span>
-                  <span style={{ color: '#64748b', fontSize: 11 }}>
+                  <span className="text-[#94a3b8]">|</span>
+                  <span className="text-[#64748b] text-[11px]">
                     提示：点击右侧候选差异块可切换采纳/恢复原文
                   </span>
-                  <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+                  <div className="ml-auto flex gap-2 shrink-0">
                     {candidateDetail.state === 'ready' && (
                       <Button
                         type="button"
+                        size="sm"
                         variant="ghost"
-                        className="text-button"
-                        style={{ fontSize: 12 }}
+                        className="h-auto px-2 py-1 text-xs"
                         onClick={() => setIsEditingDraft(true)}
                       >
                         <Pencil size={13} />编辑草稿
@@ -426,23 +428,23 @@ export function CandidateReviewDialog({
                 {/* Split Headers */}
                 <div className="split-header">
                   <div className="split-col-header">
-                    <span>原文 (ORIGINAL TEXT)</span>
-                    <span style={{ fontWeight: 'normal', color: '#94a3b8' }}>
+                    <span className="shrink-0 whitespace-nowrap">原文 (ORIGINAL TEXT)</span>
+                    <span className="min-w-0 truncate font-normal text-[#94a3b8]">
                       {targetChap?.title || '目标章节'} (第 {candidateDetail.chapterVersion} 版)
                     </span>
                   </div>
                   <div className="split-col-header">
-                    <span>AI 候选 (AI CANDIDATE)</span>
-                    <span style={{ fontWeight: 'normal', color: '#94a3b8' }}>
+                    <span className="shrink-0 whitespace-nowrap">AI 候选 (AI CANDIDATE)</span>
+                    <span className="min-w-0 truncate font-normal text-[#94a3b8]">
                       {candidateDetail.taskType ? taskTypeLabel[candidateDetail.taskType] : '生成内容'}
                     </span>
                   </div>
                 </div>
 
                 {/* Split Content Panels */}
-                <div className="split-panels-container">
+                <div className="split-panels-container flex-1 min-h-0">
                   {/* Left: Original with red highlights */}
-                  <div className="split-panel" ref={leftPanelRef} onScroll={handleLeftScroll}>
+                  <div className="split-panel min-h-0 whitespace-pre-wrap break-words" ref={leftPanelRef} onScroll={handleLeftScroll}>
                     {candidateDetail.hunks.length === 0 ? (
                       <span>{candidateDetail.originalContent || '(原文为空)'}</span>
                     ) : (
@@ -454,7 +456,7 @@ export function CandidateReviewDialog({
                           return (
                             <span
                               key={h.position}
-                              className={h.selected ? 'diff-remove' : 'diff-unselected'}
+                              className={`${h.selected ? 'diff-remove' : 'diff-unselected'} whitespace-pre-wrap break-words`}
                               title="原文内容"
                             >
                               {h.originalContent}
@@ -467,7 +469,7 @@ export function CandidateReviewDialog({
                   </div>
 
                   {/* Right: AI Candidate with green highlights and interactive toggling */}
-                  <div className="split-panel" ref={rightPanelRef} onScroll={handleRightScroll}>
+                  <div className="split-panel min-h-0 whitespace-pre-wrap break-words" ref={rightPanelRef} onScroll={handleRightScroll}>
                     {candidateDetail.hunks.length === 0 ? (
                       <span>{candidateDetail.editedContent ?? '尚未形成可供审阅的正文差异。'}</span>
                     ) : (
@@ -479,7 +481,7 @@ export function CandidateReviewDialog({
                           return (
                             <span
                               key={h.position}
-                              className={`hunk-interactive-item ${h.selected ? 'diff-add' : 'diff-unselected'}`}
+                              className={`hunk-interactive-item ${h.selected ? 'diff-add' : 'diff-unselected'} whitespace-pre-wrap break-words`}
                               onClick={() => void handleToggleHunk(h)}
                               title={h.selected ? '已采纳候选 (点击切回原文)' : '已保留原文 (点击采纳候选)'}
                             >
@@ -492,13 +494,13 @@ export function CandidateReviewDialog({
                           return (
                             <span
                               key={h.position}
-                              className={preview?.className || `hunk-interactive-item diff-remove ${h.selected ? 'diff-deleted-placeholder' : ''}`}
+                              className={`${preview?.className || `hunk-interactive-item diff-remove ${h.selected ? 'diff-deleted-placeholder' : ''}`} max-w-full whitespace-pre-wrap break-words`}
                               onClick={() => void handleToggleHunk(h)}
                               title={h.selected ? '已删除该段 (点击恢复原文)' : '已保留原文 (点击执行删除)'}
                             >
                               {preview?.isBadge ? (
-                                <span className="diff-deleted-badge">
-                                  <RotateCcw size={11} style={{ display: 'inline', marginRight: 4, verticalAlign: 'middle' }} />
+                                <span className="diff-deleted-badge max-w-full break-words">
+                                  <RotateCcw size={11} className="inline mr-1 shrink-0 align-middle" />
                                   {preview.text || '[已删除段落 - 点击恢复]'}
                                 </span>
                               ) : (
@@ -515,7 +517,7 @@ export function CandidateReviewDialog({
 
                 {/* Derived Cards: Commentary, Summary, Plot Options */}
                 {(Boolean(candidateDetail.comment) || Boolean(candidateDetail.summary) || (Boolean(candidateDetail.plotOptions) && candidateDetail.plotOptions!.length > 0)) && (
-                  <div className="candidate-derived-cards border-t border-[#e5ddd3] p-4 bg-[#fdfbf7] flex flex-col gap-3">
+                  <div className="candidate-derived-cards shrink-0 max-h-[28vh] overflow-y-auto border-t border-[#e5ddd3] p-4 bg-[#fdfbf7] flex flex-col gap-3">
                     {candidateDetail.comment && (
                       <div className="p-3.5 rounded-lg border border-[#f3d9da] bg-[#fff5f5] text-[#4a3b32]">
                         <div className="flex items-center gap-2 mb-1.5 font-semibold text-xs text-[#b91c1c]">
@@ -567,18 +569,18 @@ export function CandidateReviewDialog({
         </div>
 
         {/* Bottom Actions Footer */}
-        <footer className="dialog-footer px-6 py-3" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#64748b' }}>
-            <History size={15} />
+        <footer className="dialog-footer mt-0 px-6 py-3 flex-wrap justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0 text-xs text-[#64748b]">
+            <History size={15} className="shrink-0" />
             <span>写回正文前将自动在快照历史中创建永久快照</span>
           </div>
-          <div style={{ display: 'flex', gap: 10 }}>
+          <div className="flex flex-wrap items-center justify-end gap-2.5 shrink-0 max-w-full ml-auto">
             {candidateDetail?.state === 'cancelled' && (
               <Button
                 type="button"
+                size="sm"
                 variant="ghost"
-                className="text-button"
-                style={{ color: '#2563eb' }}
+                className="text-xs text-[#2563eb]"
                 disabled={actionLoading}
                 onClick={() => void handleRetain()}
               >
@@ -588,27 +590,30 @@ export function CandidateReviewDialog({
             {candidateDetail?.state === 'ready' && (
               <Button
                 type="button"
+                size="sm"
                 variant="ghost"
-                className="text-button"
+                className="text-xs"
                 disabled={actionLoading}
                 onClick={() => void handleReject()}
               >
                 <X size={14} />放弃更改
               </Button>
             )}
-            <ApprovalCard
-              title="写回正文"
-              confirmLabel={actionLoading ? '写回中...' : '写回正文'}
-              cancelLabel="关闭"
-              onConfirm={() => void handleApply()}
-              onCancel={onClose}
-              disabled={
-                isReadOnly ||
-                actionLoading ||
-                candidateDetail?.state !== 'ready' ||
-                isStale
-              }
-            />
+            <div className="shrink-0 max-w-full">
+              <ApprovalCard
+                title="写回正文"
+                confirmLabel={actionLoading ? '写回中...' : '写回正文'}
+                cancelLabel="关闭"
+                onConfirm={() => void handleApply()}
+                onCancel={onClose}
+                disabled={
+                  isReadOnly ||
+                  actionLoading ||
+                  candidateDetail?.state !== 'ready' ||
+                  isStale
+                }
+              />
+            </div>
           </div>
         </footer>
       </DialogContent>

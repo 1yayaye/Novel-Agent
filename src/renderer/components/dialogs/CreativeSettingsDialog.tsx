@@ -14,10 +14,34 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@appica/ui-react/tabs'
 import { Button } from '@appica/ui-react/button'
 import { Badge } from '@appica/ui-react/badge'
-import { Card } from '@appica/ui-react/card'
 import { ScrollArea } from '@appica/ui-react/scroll-area'
 import { Input } from '@appica/ui-react/input'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@appica/ui-react/select'
+
+const PRESET_ROLE_ITEMS: Record<string, string> = Object.fromEntries(PRESET_ROLE_OPTIONS.map((r) => [r.value, r.label]))
+const PRESET_POSITION_ITEMS: Record<string, string> = Object.fromEntries(PRESET_POSITION_OPTIONS.map((p) => [p.value, p.label]))
+const PRESET_MARKER_ITEMS: Record<string, string> = Object.fromEntries(PRESET_MARKER_OPTIONS.map((m) => [m.value, m.label]))
+const PRESET_TASK_FILTER_ITEMS: Record<string, string> = {
+  all: '全部任务类型',
+  continue: '续写 (continue)',
+  rewrite: '改写 (rewrite)',
+  polish: '润色 (polish)',
+  chat: '问答 (chat)',
+  knowledge: '知识抽取 (knowledge)',
+  report: '文学报告 (report)',
+  style_distill: '文风蒸馏 (style_distill)',
+  book_summary: '全书总结 (book_summary)'
+}
+const PRESET_TASK_TYPE_ITEMS: Record<string, string> = {
+  continue: '正文续写',
+  rewrite: '选区改写',
+  polish: '选区润色',
+  chat: '工作台问答',
+  knowledge: '设定提取',
+  report: '文学分析',
+  style_distill: '文风蒸馏',
+  book_summary: '全书总结'
+}
 
 function MacroReferenceList() {
   return (
@@ -74,6 +98,10 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
   const presetsDirty = JSON.stringify(presetStoreDraft) !== JSON.stringify(savedPresetStore)
   const presetsNeedSave = presetsDirty || presetWarnings.length > 0
   const activePreset = presetStoreDraft?.presets.find((p) => p.id === presetStoreDraft.activePresetId) ?? (presetStoreDraft?.presets[0] ?? null)
+  const activePresetItems = useMemo(
+    () => Object.fromEntries((presetStoreDraft?.presets ?? []).map((p) => [p.id, p.name])),
+    [presetStoreDraft?.presets]
+  )
 
   // 2. 小说项目级：全书准则
   const [rulesContent, setRulesContent] = useState('')
@@ -572,7 +600,7 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
   const filteredPresets = presets.filter((p) => taskFilter === 'all' || p.taskType === taskFilter)
   const selectedPreset = presets.find((p) => p.id === selectedPresetId)
   const selectedSample = samples.find((s) => s.id === selectedSampleId)
-  const tabClassName = 'inline-flex items-center gap-1.5 rounded-t-lg border-b-2 border-transparent px-3 py-1.5 text-xs font-medium text-[#7d6b59] data-[state=active]:border-[#2d6a4f] data-[state=active]:bg-[#f4ece1] data-[state=active]:text-[#2d6a4f] disabled:opacity-50'
+  const tabClassName = 'inline-flex items-center rounded-t-lg border-b-2 border-transparent px-3 py-0 text-xs font-medium text-[#7d6b59] hover:text-[#2c2523] data-active:border-[#2d6a4f] data-active:bg-[#f4ece1] data-active:text-[#2d6a4f] [&>[data-slot=tabs-trigger-inner]]:gap-1.5 [&>[data-slot=tabs-trigger-inner]]:py-1.5 disabled:opacity-50'
 
   return (
     <>
@@ -611,35 +639,35 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
       <Dialog open onOpenChange={(open) => { if (!open) requestClose() }}>
         <DialogContent frame={false} closeLabel="关闭" className="flex flex-col w-[94vw] max-w-[94vw] h-[92vh] [&>[data-slot=dialog-content]]:flex-1 [&>[data-slot=dialog-content]]:h-full [&>[data-slot=dialog-content]]:min-h-0 bg-[#faf8f5] text-[#2c2523] border border-[#dacdbe] rounded-2xl shadow-2xl overflow-hidden">
           {!isFocusMode && (
-            <DialogHeader className="px-4 py-2.5 border-b border-[#e5ddd3] bg-[#f7f2ea] flex flex-row items-center justify-between gap-4 shrink-0">
-              <div>
+            <DialogHeader className="px-4 py-2.5 pe-12 border-b border-[#e5ddd3] bg-[#f7f2ea] flex flex-row flex-wrap items-center justify-between gap-4 shrink-0">
+              <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <div className="p-1.5 rounded-lg bg-[#2d6a4f]/10 text-[#2d6a4f]"><Sliders size={18} /></div>
-                  <DialogTitle className="text-base font-bold font-serif text-[#2c2523]">提示词与创作设置</DialogTitle>
+                  <div className="p-1.5 rounded-lg bg-[#2d6a4f]/10 text-[#2d6a4f] shrink-0"><Sliders size={18} /></div>
+                  <DialogTitle className="text-base font-bold font-serif text-[#2c2523] truncate">提示词与创作设置</DialogTitle>
                 </div>
                 <DialogDescription className="text-xs text-[#7d6b59] mt-1">全局预设用于所有作品创作任务；规则、预设与样本仅用于当前作品。</DialogDescription>
               </div>
               {sessionId && onPreview && (
-                <Button variant="outline" size="sm" disabled={presetsDirty || rulesDirty || savingPresets} onClick={onPreview} title={presetsDirty || rulesDirty ? '先保存修改，再查看上下文' : '查看当前任务使用的已保存设置与创作资料'} className="text-xs border-[#2d6a4f]/40 text-[#2d6a4f] hover:bg-emerald-50">
+                <Button variant="outline" size="sm" disabled={presetsDirty || rulesDirty || savingPresets} onClick={onPreview} title={presetsDirty || rulesDirty ? '先保存修改，再查看上下文' : '查看当前任务使用的已保存设置与创作资料'} className="text-xs border-[#2d6a4f]/40 text-[#2d6a4f] hover:bg-emerald-50 shrink-0 whitespace-nowrap">
                   <Sparkles size={13} className="mr-1" />查看上下文
                 </Button>
               )}
             </DialogHeader>
           )}
           {error && (
-            <div role="alert" className="mx-4 mt-2 p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between gap-3 shrink-0">
-              <span className="flex items-center gap-2"><AlertCircle size={14} />{error}</span>
-              {!projectLoaded && sessionId && <Button size="sm" variant="ghost" disabled={loading} onClick={() => void loadBundle()}>重新加载作品资料</Button>}
+            <div role="alert" className="mx-4 mt-2 p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <span className="flex items-center gap-2 min-w-0 break-words"><AlertCircle size={14} className="shrink-0" />{error}</span>
+              {!projectLoaded && sessionId && <Button size="sm" variant="ghost" className="shrink-0" disabled={loading} onClick={() => void loadBundle()}>重新加载作品资料</Button>}
             </div>
           )}
-          <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as typeof activeTab)} className="flex flex-1 flex-col min-h-0 overflow-hidden px-4 pt-2">
+          <Tabs variant="line" size="sm" value={activeTab} onValueChange={(value) => setActiveTab(value as typeof activeTab)} className="flex flex-1 flex-col gap-2 min-h-0 overflow-hidden px-4 pt-2">
             {!isFocusMode && (
-              <TabsList className="flex border-b border-[#e5ddd3] bg-transparent p-0 gap-1 shrink-0">
+              <TabsList className="flex w-full flex-wrap justify-start border-b border-[#e5ddd3] bg-transparent p-0 gap-1 shrink-0">
                 <TabsTrigger value="settings" className={tabClassName}><Sliders size={14} />预设与提示词{presetsDirty && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" title="有未保存的修改" />}</TabsTrigger>
                 {sessionId && <>
                   <TabsTrigger value="rules" disabled={!projectLoaded} className={tabClassName}><BookOpen size={14} />全书创作规则{rulesDirty && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" title="有未保存的修改" />}</TabsTrigger>
-                  <TabsTrigger value="presets" disabled={!projectLoaded} className={tabClassName}><Terminal size={14} />指令预设库<Badge variant="outline" className="text-[10px] border-[#dacdbe]">{presets.length}</Badge></TabsTrigger>
-                  <TabsTrigger value="samples" disabled={!projectLoaded} className={tabClassName}><FileText size={14} />文风样本库<Badge variant="outline" className="text-[10px] border-[#dacdbe]">{samples.length}</Badge></TabsTrigger>
+                  <TabsTrigger value="presets" disabled={!projectLoaded} className={tabClassName}><Terminal size={14} />指令预设库<Badge variant="outline" size="sm" className="text-[10px] border-[#dacdbe]">{presets.length}</Badge></TabsTrigger>
+                  <TabsTrigger value="samples" disabled={!projectLoaded} className={tabClassName}><FileText size={14} />文风样本库<Badge variant="outline" size="sm" className="text-[10px] border-[#dacdbe]">{samples.length}</Badge></TabsTrigger>
                 </>}
               </TabsList>
             )}
@@ -647,17 +675,18 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
               <ScrollArea className="flex-1 min-h-0 pr-2">
                 <div className="max-w-4xl space-y-3 pb-8">
                   {/* 顶部工具栏与预设选择 */}
-                  <Card className="p-4 rounded-xl border-[#dacdbe] bg-white space-y-3">
+                  <div className="p-4 rounded-xl border border-[#dacdbe] bg-white space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 flex-1 min-w-[280px]">
-                        <label htmlFor="active-preset-select" className="text-xs font-semibold text-[#2c2523] shrink-0">当前活跃预设：</label>
+                      <div className="flex flex-wrap items-center gap-3 flex-1 min-w-0">
+                        <label htmlFor="active-preset-select" className="text-xs font-semibold text-[#2c2523] shrink-0 whitespace-nowrap">当前活跃预设：</label>
                         {presetStoreDraft && presetStoreDraft.presets.length > 0 ? (
                           <Select
                             value={activePreset?.id ?? ''}
+                            items={activePresetItems}
                             onValueChange={(val) => { if (typeof val === 'string') handleSelectActivePreset(val) }}
                             disabled={savingPresets}
                           >
-                            <SelectTrigger id="active-preset-select" aria-label="活跃预设选择" className="text-xs border-[#dacdbe] flex-1 max-w-xs">
+                            <SelectTrigger id="active-preset-select" aria-label="活跃预设选择" className="text-xs border-[#dacdbe] flex-1 min-w-[160px] max-w-xs">
                               <SelectValue placeholder="选择活跃预设..." />
                             </SelectTrigger>
                             <SelectContent>
@@ -677,7 +706,7 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                         {presetsDirty && <span className="text-[11px] text-amber-700 shrink-0">待保存</span>}
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <Button
                           variant="outline"
                           size="sm"
@@ -729,14 +758,14 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                         </Button>
                       </div>
                     </div>
-                  </Card>
+                  </div>
 
                   {/* 脚本执行门禁：全局总闸，默认关闭。与逐预设确认互为双保险 */}
-                  <Card className="p-4 rounded-xl border-[#dacdbe] bg-white flex items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
+                  <div className="p-4 rounded-xl border border-[#dacdbe] bg-white flex items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="text-xs font-semibold text-[#2c2523]">允许预设脚本执行</span>
-                        <Badge variant="outline" className="text-[10px] border-[#dacdbe]">默认关闭</Badge>
+                        <Badge variant="outline" size="sm" className="text-[10px] border-[#dacdbe]">默认关闭</Badge>
                       </div>
                       <p className="text-[11px] text-[#7d6b59] leading-relaxed">
                         全局总闸：关闭时任何预设携带的脚本（含远程注入脚本）都不会执行，无论其逐预设确认状态。
@@ -753,7 +782,7 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                       onChange={(e) => setPresetStoreDraft((current) => current ? { ...current, scriptExecutionEnabled: e.target.checked } : current)}
                       className="h-4 w-4 accent-[#2d6a4f] cursor-pointer shrink-0 mt-0.5"
                     />
-                  </Card>
+                  </div>
 
                   {presetError && (
                     <div role="alert" className="p-3 rounded-xl border border-red-200 bg-red-50 text-xs text-red-700">
@@ -763,12 +792,12 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                   )}
 
                   {presetWarnings.map((warning, index) => (
-                    <div role="alert" key={`${index}-${warning}`} className="flex gap-2 p-3 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-800"><AlertCircle size={14} className="shrink-0" /><span>{warning}</span></div>
+                    <div role="alert" key={`${index}-${warning}`} className="flex gap-2 p-3 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-800"><AlertCircle size={14} className="shrink-0" /><span className="min-w-0 break-words">{warning}</span></div>
                   ))}
 
                   {/* 空状态引导界面 */}
                   {!loadingPresets && (!presetStoreDraft || presetStoreDraft.presets.length === 0) && (
-                    <Card className="p-8 text-center rounded-xl border border-dashed border-[#dacdbe] bg-white space-y-4">
+                    <div className="p-8 text-center rounded-xl border border-dashed border-[#dacdbe] bg-white space-y-4">
                       <div className="mx-auto w-12 h-12 rounded-full bg-emerald-50 text-[#2d6a4f] flex items-center justify-center">
                         <Sliders size={24} />
                       </div>
@@ -778,7 +807,7 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                           本项目已升级为纯预设驱动的提示词架构。您可以直接导入 SillyTavern (酒馆) 的预设 JSON 文件（默认本地静态导入：自动完成宏替换与去杂质、1:1 保留预设拓扑，不消耗 Token），也可以选择 AI 转换导入获得逐条兼容报告，或新建一套空白预设。
                         </p>
                       </div>
-                      <div className="flex items-center justify-center gap-3 pt-2">
+                      <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                         <Button onClick={() => { importModeRef.current = 'static'; fileInputRef.current?.click() }} className="bg-[#2d6a4f] text-white hover:bg-[#23533e] text-xs">
                           <Upload size={13} className="mr-1.5" />导入酒馆预设 (.json)
                         </Button>
@@ -789,16 +818,16 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                           <Plus size={13} className="mr-1.5" />新建空白预设
                         </Button>
                       </div>
-                    </Card>
+                    </div>
                   )}
 
                   {/* 活跃预设的 Block 列表 */}
                   {!loadingPresets && activePreset && (
                     <div className="space-y-3">
                       {/* 预设名称与描述卡片 */}
-                      <Card className="p-4 rounded-xl border-[#dacdbe] bg-white space-y-3">
+                      <div className="p-4 rounded-xl border border-[#dacdbe] bg-white space-y-3">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div className="space-y-1">
+                          <div className="space-y-1 min-w-0">
                             <label className="text-xs font-semibold text-[#2c2523]">预设名称</label>
                             <Input
                               value={activePreset.name}
@@ -808,7 +837,7 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                               className="text-xs border-[#dacdbe]"
                             />
                           </div>
-                          <div className="space-y-1">
+                          <div className="space-y-1 min-w-0">
                             <label className="text-xs font-semibold text-[#2c2523]">描述说明</label>
                             <Input
                               value={activePreset.description ?? ''}
@@ -851,11 +880,11 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                             </Button>
                           </div>
                         )}
-                      </Card>
+                      </div>
 
                       {/* 脚本执行门禁：远程脚本清单公示与逐预设确认（仅携带脚本的预设出现） */}
                       {activePreset.scriptExecution && (
-                        <Card className="p-4 rounded-xl border-amber-300 bg-amber-50/40 space-y-2">
+                        <div className="p-4 rounded-xl border border-amber-300 bg-amber-50/40 space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
                               <span className="text-xs font-semibold text-[#2c2523]">远程脚本清单</span>
@@ -894,10 +923,10 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                           ) : (
                             <p className="text-[11px] text-[#7d6b59]">脚本内容中未发现远程 URL；脚本本体随预设文件保存在本地。</p>
                           )}
-                        </Card>
+                        </div>
                       )}
 
-                      <div className="flex items-center justify-between text-xs text-[#7d6b59] px-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#7d6b59] px-1">
                         <span className="font-semibold text-[#2c2523]">提示词 Block 列表 ({activePreset.blocks.length} 项)</span>
                         <span>按顺序注入；设置会话深度注入时将在对应历史位置插入</span>
                       </div>
@@ -905,10 +934,14 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                       {activePreset.blocks.map((block, index) => {
                         const isExpanded = expandedBlocks[block.id] ?? false
                         const isStructuralMarker = block.marker === 'marker.history' || block.marker === 'marker.task'
+                        const markerValue = block.marker ?? 'none'
+                        const markerItems = markerValue in PRESET_MARKER_ITEMS
+                          ? PRESET_MARKER_ITEMS
+                          : { ...PRESET_MARKER_ITEMS, [markerValue]: markerValue }
                         return (
-                          <Card key={block.id} className="p-3.5 rounded-xl border-[#dacdbe] bg-white space-y-2">
+                          <div key={block.id} className="p-3.5 rounded-xl border border-[#dacdbe] bg-white space-y-2">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center gap-2 flex-1 min-w-[240px]">
+                              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
                                 <input
                                   id={`prompt-block-${block.id}`}
                                   type="checkbox"
@@ -917,25 +950,26 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                                   checked={block.enabled}
                                   disabled={savingPresets}
                                   onChange={(e) => handleUpdateBlock(block.id, { enabled: e.target.checked })}
-                                  className="h-4 w-4 accent-[#2d6a4f] cursor-pointer"
+                                  className="h-4 w-4 accent-[#2d6a4f] cursor-pointer shrink-0"
                                 />
                                 <Input
                                   value={block.name}
                                   disabled={savingPresets}
                                   onChange={(e) => handleUpdateBlock(block.id, { name: e.target.value })}
-                                  className="h-7 text-xs font-medium w-44 border-[#dacdbe]"
+                                  className="h-7 text-xs font-medium min-w-[140px] flex-1 max-w-52 border-[#dacdbe]"
                                   placeholder="Block 名称"
                                 />
                                 {block.marker && (
-                                  <Badge variant="outline" className="text-[10px] border-[#2d6a4f]/30 text-[#2d6a4f] bg-emerald-50">
+                                  <Badge variant="outline" size="sm" className="text-[10px] border-[#2d6a4f]/30 text-[#2d6a4f] bg-emerald-50">
                                     {PRESET_MARKER_OPTIONS.find((m) => m.value === block.marker)?.label ?? block.marker}
                                   </Badge>
                                 )}
                               </div>
 
-                              <div className="flex items-center gap-2 shrink-0">
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
                                 <Select
                                   value={block.role}
+                                  items={PRESET_ROLE_ITEMS}
                                   disabled={savingPresets}
                                   onValueChange={(val) => handleUpdateBlock(block.id, { role: val as any })}
                                 >
@@ -951,6 +985,7 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
 
                                 <Select
                                   value={isStructuralMarker ? 'relative' : block.position}
+                                  items={PRESET_POSITION_ITEMS}
                                   disabled={savingPresets || isStructuralMarker}
                                   onValueChange={(val) => handleUpdateBlock(block.id, { position: val as any })}
                                 >
@@ -965,8 +1000,8 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                                 </Select>
 
                                 {block.position === 'in_chat' && !isStructuralMarker && (
-                                  <div className="flex items-center gap-1 text-[11px] text-[#7d6b59]">
-                                    <span>深度:</span>
+                                  <div className="flex items-center gap-1 text-[11px] text-[#7d6b59] shrink-0">
+                                    <span className="whitespace-nowrap">深度:</span>
                                     <Input
                                       type="number"
                                       min={0}
@@ -979,7 +1014,8 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                                 )}
 
                                 <Select
-                                  value={block.marker ?? 'none'}
+                                  value={markerValue}
+                                  items={markerItems}
                                   disabled={savingPresets}
                                   onValueChange={(val) => {
                                     const marker = typeof val === 'string' && val !== 'none' ? val : undefined
@@ -1001,7 +1037,7 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                                   </SelectContent>
                                 </Select>
 
-                                <div className="flex items-center gap-0.5 border-l border-[#dacdbe] pl-2">
+                                <div className="flex items-center gap-0.5 border-l border-[#dacdbe] pl-2 shrink-0">
                                   <Button
                                     variant="ghost"
                                     size="sm"
@@ -1061,7 +1097,7 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                                 </div>
                               )}
                             </div>
-                          </Card>
+                          </div>
                         )
                       })}
 
@@ -1079,15 +1115,15 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                 </div>
               </ScrollArea>
 
-              <div className="flex items-center justify-between shrink-0 pt-2 border-t border-[#e5ddd3]">
-                <span role="status" className="text-xs text-[#7d6b59]">
+              <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 pt-2 border-t border-[#e5ddd3]">
+                <span role="status" className="text-xs text-[#7d6b59] min-w-0 break-words">
                   {savingPresets ? '正在保存预设库…' : presetsDirty ? '修改尚未生效，请保存。' : presetWarnings.length > 0 ? presetWarnings[0] : savedPresetStore ? '显示的是当前生效设置。' : ''}
                 </span>
                 <Button
                   size="sm"
                   disabled={loadingPresets || savingPresets || !presetStoreDraft || !presetsNeedSave}
                   onClick={() => void savePresetStore()}
-                  className="bg-[#2d6a4f] text-white hover:bg-[#23533e] text-xs"
+                  className="bg-[#2d6a4f] text-white hover:bg-[#23533e] text-xs shrink-0"
                 >
                   <Check size={14} className="mr-1" />{savingPresets ? '保存中…' : '保存全局设置'}
                 </Button>
@@ -1095,7 +1131,7 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
             </TabsContent>
 
           <TabsContent value="rules" className="flex flex-1 min-h-0 gap-3 py-2.5 overflow-hidden">
-            <aside className="flex w-52 flex-col gap-1.5 border-r border-[#e5ddd3] pr-3 shrink-0 overflow-hidden h-full min-h-0">
+            <aside className="flex w-44 md:w-52 flex-col gap-1.5 border-r border-[#e5ddd3] pr-3 shrink-0 overflow-hidden h-full min-h-0">
               <span className="text-[11px] font-bold text-[#54473b] shrink-0">大纲导航</span>
               <ScrollArea className="flex-1 min-h-0 w-full">
                 {rulesOutline.length === 0 ? (
@@ -1121,7 +1157,7 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
               </ScrollArea>
             </aside>
 
-            <main className="flex flex-1 min-h-0 flex-col gap-2 overflow-hidden h-full">
+            <main className="flex flex-1 min-h-0 min-w-0 flex-col gap-2 overflow-hidden h-full">
               <div className="flex flex-wrap items-center gap-1.5 shrink-0 text-xs text-[#7d6b59]">
                 <span
                   className="font-semibold text-[#2c2523] whitespace-nowrap mr-1"
@@ -1143,7 +1179,7 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                 )}
               </div>
 
-              <div className="flex-1 min-h-[200px] rounded-xl border border-[#dacdbe] bg-white overflow-hidden shadow-inner">
+              <div className="flex flex-1 flex-col min-h-[120px] rounded-xl border border-[#dacdbe] bg-white overflow-hidden shadow-inner">
                 <ProseEditor
                   value={rulesContent}
                   onChange={setRulesContent}
@@ -1155,8 +1191,8 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                 />
               </div>
 
-              <div className="flex items-center justify-between shrink-0 pt-1">
-                <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 pt-1">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     variant="ghost"
                     size="sm"
@@ -1177,7 +1213,7 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                   </Button>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {onPreview && (
                     <Button
                       variant="outline"
@@ -1208,10 +1244,10 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
           {/* 3. 指令预设库 (项目级) */}
           {/* ========================================================= */}
           <TabsContent value="presets" className="flex flex-1 min-h-0 gap-3 py-2.5 overflow-hidden">
-            <aside className="flex w-64 flex-col gap-2 border-r border-[#e5ddd3] pr-3 shrink-0 overflow-hidden h-full min-h-0">
-              <div className="flex items-center justify-between shrink-0">
-                <span className="text-xs font-bold text-[#54473b]">指令预设</span>
-                <div className="flex items-center gap-1">
+            <aside className="flex w-52 md:w-64 flex-col gap-2 border-r border-[#e5ddd3] pr-3 shrink-0 overflow-hidden h-full min-h-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <span className="text-xs font-bold text-[#54473b] whitespace-nowrap shrink-0">指令预设</span>
+                <div className="flex flex-wrap items-center gap-1 shrink-0">
                   <Button
                     size="sm"
                     variant="outline"
@@ -1238,6 +1274,7 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
 
               <Select
                 value={taskFilter}
+                items={PRESET_TASK_FILTER_ITEMS}
                 onValueChange={(val) => setTaskFilter(val as typeof taskFilter)}
               >
                 <SelectTrigger className="h-7 text-xs bg-white border-[#dacdbe] shrink-0">
@@ -1261,24 +1298,25 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                   {filteredPresets.map((preset) => {
                     const isSelected = selectedPresetId === preset.id
                     return (
-                      <Card
+                      <button
+                        type="button"
                         key={preset.id}
                         onClick={() => selectPreset(preset)}
-                        className={`cursor-pointer p-2 transition-all text-xs border rounded-xl ${
+                        className={`w-full text-left cursor-pointer p-2 transition-all text-xs border rounded-xl ${
                           isSelected
                             ? 'border-[#2d6a4f] bg-[#f2ebe0] shadow-xs'
                             : 'border-[#dacdbe]/70 hover:bg-[#f7f2ea] bg-white'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-1">
-                          <strong className="truncate font-medium text-[#2c2523] text-xs">
+                        <div className="flex items-center justify-between gap-1 min-w-0">
+                          <strong className="truncate font-medium text-[#2c2523] text-xs min-w-0">
                             {preset.name}
                           </strong>
-                          <span className="text-[10px] px-1 py-0.5 rounded bg-[#efe6da] text-[#54473b] shrink-0">
+                          <span className="text-[10px] px-1 py-0.5 rounded bg-[#efe6da] text-[#54473b] shrink-0 whitespace-nowrap">
                             {taskTypeLabel[preset.taskType] || preset.taskType}
                           </span>
                         </div>
-                      </Card>
+                      </button>
                     )
                   })}
                   {filteredPresets.length === 0 && (
@@ -1288,23 +1326,24 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
               </ScrollArea>
             </aside>
 
-            <main className="flex flex-1 min-h-0 flex-col gap-2 overflow-hidden h-full">
+            <main className="flex flex-1 min-h-0 min-w-0 flex-col gap-2 overflow-hidden h-full">
               {isNewPreset || selectedPreset ? (
                 <>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <Input
                       value={presetName}
                       onChange={(e) => setPresetName(e.target.value)}
                       placeholder="预设名称..."
-                      className="text-xs bg-white border-[#dacdbe] rounded-lg max-w-sm h-8"
+                      className="text-xs bg-white border-[#dacdbe] rounded-lg flex-1 min-w-[160px] max-w-sm h-8"
                       disabled={isReadOnly}
                     />
                     <Select
                       value={presetType}
+                      items={PRESET_TASK_TYPE_ITEMS}
                       onValueChange={(val) => setPresetType(val as typeof presetType)}
                       disabled={isReadOnly || !isNewPreset}
                     >
-                      <SelectTrigger className="w-36 h-8 text-xs bg-white border-[#dacdbe]">
+                      <SelectTrigger className="w-36 h-8 text-xs bg-white border-[#dacdbe] shrink-0">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -1320,7 +1359,7 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                     </Select>
                   </div>
 
-                  <div className="flex-1 min-h-[200px] rounded-xl border border-[#dacdbe] bg-white overflow-hidden shadow-inner">
+                  <div className="flex flex-1 flex-col min-h-[120px] rounded-xl border border-[#dacdbe] bg-white overflow-hidden shadow-inner">
                     <ProseEditor
                       value={presetInstruction}
                       onChange={setPresetInstruction}
@@ -1332,7 +1371,7 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                     />
                   </div>
 
-                  <div className="flex items-center justify-between shrink-0 pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 pt-1">
                     {!isNewPreset && selectedPresetId && (
                       <Button
                         variant="ghost"
@@ -1368,15 +1407,15 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
           {/* 4. 文风样本库 (项目级) */}
           {/* ========================================================= */}
           <TabsContent value="samples" className="flex flex-1 min-h-0 gap-3 py-2.5 overflow-hidden">
-            <aside className="flex w-64 flex-col gap-2 border-r border-[#e5ddd3] pr-3 shrink-0 overflow-hidden h-full min-h-0">
-              <div className="flex items-center justify-between shrink-0">
-                <span className="text-xs font-bold text-[#54473b]">文风样本</span>
+            <aside className="flex w-52 md:w-64 flex-col gap-2 border-r border-[#e5ddd3] pr-3 shrink-0 overflow-hidden h-full min-h-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <span className="text-xs font-bold text-[#54473b] whitespace-nowrap shrink-0">文风样本</span>
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={startNewSample}
                   disabled={isReadOnly}
-                  className="h-6 text-[11px] px-2 border-[#dacdbe] hover:bg-[#efe6da]"
+                  className="h-6 text-[11px] px-2 border-[#dacdbe] hover:bg-[#efe6da] shrink-0"
                 >
                   <Plus size={12} className="mr-1" />
                   新建
@@ -1388,10 +1427,11 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                   {samples.map((sample) => {
                     const isSelected = selectedSampleId === sample.id
                     return (
-                      <Card
+                      <button
+                        type="button"
                         key={sample.id}
                         onClick={() => selectSample(sample)}
-                        className={`cursor-pointer p-2 transition-all text-xs border rounded-xl ${
+                        className={`w-full text-left cursor-pointer p-2 transition-all text-xs border rounded-xl ${
                           isSelected
                             ? 'border-[#2d6a4f] bg-[#f2ebe0] shadow-xs'
                             : 'border-[#dacdbe]/70 hover:bg-[#f7f2ea] bg-white'
@@ -1412,7 +1452,7 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                             ))}
                           </div>
                         )}
-                      </Card>
+                      </button>
                     )
                   })}
                   {samples.length === 0 && (
@@ -1422,27 +1462,27 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
               </ScrollArea>
             </aside>
 
-            <main className="flex flex-1 min-h-0 flex-col gap-2 overflow-hidden h-full">
+            <main className="flex flex-1 min-h-0 min-w-0 flex-col gap-2 overflow-hidden h-full">
               {isNewSample || selectedSample ? (
                 <>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <Input
                       value={sampleName}
                       onChange={(e) => setSampleName(e.target.value)}
                       placeholder="样本名称..."
-                      className="text-xs bg-white border-[#dacdbe] rounded-lg max-w-xs h-8"
+                      className="text-xs bg-white border-[#dacdbe] rounded-lg flex-1 min-w-[140px] max-w-xs h-8"
                       disabled={isReadOnly}
                     />
                     <Input
                       value={sampleTags}
                       onChange={(e) => setSampleTags(e.target.value)}
                       placeholder="标签 (逗号分隔)..."
-                      className="text-xs bg-white border-[#dacdbe] rounded-lg max-w-xs h-8"
+                      className="text-xs bg-white border-[#dacdbe] rounded-lg flex-1 min-w-[140px] max-w-xs h-8"
                       disabled={isReadOnly}
                     />
                   </div>
 
-                  <div className="flex-1 min-h-[200px] rounded-xl border border-[#dacdbe] bg-white overflow-hidden shadow-inner">
+                  <div className="flex flex-1 flex-col min-h-[120px] rounded-xl border border-[#dacdbe] bg-white overflow-hidden shadow-inner">
                     <ProseEditor
                       value={sampleContent}
                       onChange={setSampleContent}
@@ -1454,7 +1494,7 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
                     />
                   </div>
 
-                  <div className="flex items-center justify-between shrink-0 pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 pt-1">
                     {!isNewSample && selectedSampleId && (
                       <Button
                         variant="ghost"
@@ -1487,9 +1527,9 @@ export function CreativeSettingsDialog({ sessionId, isReadOnly = false, onClose,
           </TabsContent>
 
           </Tabs>
-          <DialogFooter className="px-4 py-2 border-t border-[#e5ddd3] bg-[#f7f2ea] flex items-center justify-between shrink-0 text-xs text-[#7d6b59]">
+          <DialogFooter className="px-4 py-2 border-t border-[#e5ddd3] bg-[#f7f2ea] flex items-center sm:justify-between flex-wrap gap-2 shrink-0 text-xs text-[#7d6b59]">
             <span className={rulesDirty || presetsDirty ? 'text-amber-700' : ''}>{rulesDirty || presetsDirty ? '有未保存的修改' : loading ? '正在加载作品资料…' : isReadOnly && sessionId ? '当前作品为只读，全局模块仍可设置。' : '全局设置与作品资料分别保存。'}</span>
-            <Button variant="ghost" disabled={savingPresets} onClick={requestClose} className="text-xs">完成并关闭</Button>
+            <Button variant="ghost" disabled={savingPresets} onClick={requestClose} className="text-xs shrink-0">完成并关闭</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
