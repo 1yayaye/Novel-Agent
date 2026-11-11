@@ -65,14 +65,14 @@ export function DrawerHost({
   return (
     <aside
       data-tour="inspector"
-      className="w-96 border-l border-[#e5ddd3] bg-[#faf8f5] flex flex-col h-full shrink-0 shadow-lg select-none z-20 animate-in slide-in-from-right duration-200"
+      className="w-72 lg:w-80 xl:w-96 max-w-full border-l border-[#e5ddd3] bg-[#faf8f5] flex flex-col h-full min-h-0 shrink-0 shadow-lg select-none z-20 animate-in slide-in-from-right duration-200"
       aria-label={meta.title}
     >
       {/* Drawer Header */}
-      <div className="flex items-center justify-between px-4 py-3.5 border-b border-[#e5ddd3] bg-[#faf8f5]">
-        <div className="flex items-center gap-2">
-          <Icon size={16} className={meta.color} />
-          <h2 className="text-xs font-bold text-[#2c2523] font-serif tracking-wide">
+      <div className="flex items-center justify-between gap-2 px-4 py-3.5 border-b border-[#e5ddd3] bg-[#faf8f5] shrink-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <Icon size={16} className={`shrink-0 ${meta.color}`} />
+          <h2 className="text-xs font-bold text-[#2c2523] font-serif tracking-wide truncate min-w-0">
             {meta.title}
           </h2>
         </div>
@@ -80,7 +80,7 @@ export function DrawerHost({
           variant="ghost"
           size="icon-sm"
           onClick={closeDrawer}
-          className="p-1 text-[#7d6b59] hover:text-[#2c2523] hover:bg-[#efe6da] rounded-lg transition-colors"
+          className="p-1 shrink-0 text-[#7d6b59] hover:text-[#2c2523] hover:bg-[#efe6da] rounded-lg transition-colors"
           title="关闭侧边面板"
           aria-label="关闭侧边面板"
         >
@@ -89,7 +89,7 @@ export function DrawerHost({
       </div>
 
       {/* Drawer Content */}
-      <div className="flex-1 overflow-hidden p-4">
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-4">
         {activeDrawer === 'beats' && (
           <StoryBeatsDrawer chapterTitle={currentChapter?.title} />
         )}

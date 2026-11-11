@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { ListOrdered, Trash2 } from 'lucide-react'
 import { Button } from '@appica/ui-react/button'
+import type { TaskSummary } from '../../../shared/project'
 import { TaskRows } from '../../components/ai/TaskRows'
 import { useTaskStore } from '../../stores/useTaskStore'
 import { useProjectStore } from '../../stores/useProjectStore'
@@ -28,19 +29,25 @@ export function TaskCenterDrawer() {
     let active = true
     window.novelAgent.task
       .list({ sessionId: project.sessionId })
-      .then((list: any[]) => {
+      .then((list: TaskSummary[]) => {
         if (active && Array.isArray(list)) {
+          const existingById = new Map(
+            useTaskStore.getState().tasks.map((item) => [item.id, item])
+          )
           setTasks(
-            list.map((t) => ({
-              id: t.id,
-              type: t.type || 'task',
-              title: t.title || taskTypeLabel[t.type as keyof typeof taskTypeLabel] || '后台任务',
-              progress: t.progress ?? (t.state === 'completed' ? 1 : 0),
-              status: t.state || 'running',
-              stage: t.stage || '',
-              message: t.error || '',
-              createdAt: t.createdAt || Date.now()
-            }))
+            list.map((t) => {
+              const existing = existingById.get(t.id)
+              return {
+                id: t.id,
+                type: t.type || 'task',
+                title: existing?.title || taskTypeLabel[t.type] || t.type || '后台任务',
+                progress: t.state === 'completed' ? 1 : (existing?.progress ?? 0),
+                status: t.state || 'running',
+                stage: existing?.stage || '',
+                message: t.errorMessage || '',
+                createdAt: t.createdAt || Date.now()
+              }
+            })
           )
         }
       })
@@ -49,7 +56,7 @@ export function TaskCenterDrawer() {
     return () => {
       active = false
     }
-  }, [project, setTasks])
+  }, [project?.sessionId, setTasks])
 
   const handleCancelTask = async (taskId: string) => {
     if (!project) return
@@ -87,9 +94,9 @@ export function TaskCenterDrawer() {
   }
 
   return (
-    <div className="flex flex-col h-full space-y-4">
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold text-[#7d6b59]">
+    <div className="flex flex-col flex-1 min-h-0 h-full space-y-4">
+      <div className="flex items-center justify-between gap-2 shrink-0 min-w-0">
+        <span className="text-xs font-semibold text-[#7d6b59] truncate min-w-0">
           当前任务队列 ({tasks.length})
         </span>
         {tasks.some((t) => t.status !== 'running') && (
@@ -97,7 +104,7 @@ export function TaskCenterDrawer() {
             size="sm"
             variant="ghost"
             onClick={clearCompleted}
-            className="h-7 text-xs text-[#7d6b59] gap-1"
+            className="h-7 px-2 text-xs text-[#7d6b59] gap-1 shrink-0 whitespace-nowrap"
           >
             <Trash2 size={12} />
             <span>清理已结束</span>
@@ -105,7 +112,7 @@ export function TaskCenterDrawer() {
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+      <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
         {tasks.length === 0 ? (
           <div className={`py-16 text-center text-xs text-[#baa997] space-y-1 skeleton-reveal task-empty-state ${isEmptyStateRevealed ? 'is-revealed' : ''}`}>
             <div className="skeleton-reveal-skeleton" aria-hidden="true" />
