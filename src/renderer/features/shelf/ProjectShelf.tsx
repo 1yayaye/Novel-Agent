@@ -2,7 +2,6 @@ import React from 'react'
 import { AlertCircle, BookOpen, ChevronRight, Clock, FolderInput, FolderOpen } from 'lucide-react'
 import type { RecentProject } from '../../../shared/project'
 import { Button } from '@appica/ui-react/button'
-import { Card } from '@appica/ui-react/card'
 import { Alert, AlertDescription } from '@appica/ui-react/alert'
 
 function formatLastOpened(timestamp: number): string {
@@ -35,8 +34,8 @@ export function ProjectShelf({
 
   if (displayProjects.length === 0) {
     return (
-      <main className="flex-1 overflow-y-auto p-8 flex items-center justify-center">
-        <section className="max-w-xl w-full text-center space-y-6 bg-[#f5efe6]/70 border border-[#e5ddd3] p-10 rounded-2xl shadow-sm">
+      <main className="flex-1 min-h-0 overflow-y-auto p-6 sm:p-8 flex justify-center">
+        <section className="my-auto max-w-xl w-full text-center space-y-6 bg-[#f5efe6]/70 border border-[#e5ddd3] p-8 sm:p-10 rounded-2xl shadow-sm">
           <div className="mx-auto w-16 h-16 rounded-2xl bg-[#efe6da] flex items-center justify-center text-[#2d6a4f] shadow-inner">
             <BookOpen size={32} />
           </div>
@@ -73,84 +72,84 @@ export function ProjectShelf({
   }
 
   return (
-    <main className="flex-1 overflow-y-auto p-8 max-w-7xl mx-auto w-full space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#e5ddd3] pb-6">
-        <div className="space-y-1">
-          <div className="inline-block text-xs font-semibold tracking-wider text-[#b45309] uppercase bg-[#fef3c7] px-2.5 py-0.5 rounded-full">
-            作品书架
+    <main className="flex-1 min-h-0 overflow-y-auto">
+      <div className="max-w-7xl mx-auto w-full p-6 sm:p-8 space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#e5ddd3] pb-6">
+          <div className="space-y-1 min-w-0">
+            <div className="inline-block text-xs font-semibold tracking-wider text-[#b45309] uppercase bg-[#fef3c7] px-2.5 py-0.5 rounded-full">
+              作品书架
+            </div>
+            <h1 className="text-2xl font-bold text-[#2c2523] font-serif">我的作品库</h1>
+            <p className="text-xs text-[#7d6b59]">选择已有小说继续执笔创作，或导入新篇章。</p>
           </div>
-          <h1 className="text-2xl font-bold text-[#2c2523] font-serif">我的作品库</h1>
-          <p className="text-xs text-[#7d6b59]">选择已有小说继续执笔创作，或导入新篇章。</p>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <Button variant="outline" onClick={onChooseOpen} className="gap-2">
+              <FolderOpen size={15} />
+              <span>打开本地工程</span>
+            </Button>
+            <Button onClick={onStartImport} className="gap-2">
+              <FolderInput size={15} />
+              <span>导入作品</span>
+            </Button>
+          </div>
         </div>
-        <div className="flex items-center gap-2.5">
-          <Button variant="outline" onClick={onChooseOpen} className="gap-2">
-            <FolderOpen size={15} />
-            <span>打开本地工程</span>
-          </Button>
-          <Button onClick={onStartImport} className="gap-2">
-            <FolderInput size={15} />
-            <span>导入作品</span>
-          </Button>
-        </div>
-      </div>
 
-      {error && (
-        <Alert variant="error" className="text-xs flex items-center gap-2">
-          <AlertCircle size={15} />
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
+        {error && (
+          <Alert variant="error" className="text-xs flex items-center gap-2">
+            <AlertCircle size={15} />
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 texts-reveal">
-        {displayProjects.map((item) => (
-          <article
-            key={item.path}
-          >
-            <Card
-              onClick={() => {
-                if (item.isAvailable) onOpenProject(item.path)
-              }}
-              className={`group relative overflow-hidden flex flex-col justify-between h-48 p-5 border-[#e5ddd3] bg-[#faf8f5] hover:bg-white hover:border-[#dacdbe] hover:shadow-md transition-all cursor-pointer ${
-                !item.isAvailable ? 'opacity-60 cursor-not-allowed' : ''
-              }`}
-            >
-              {/* Left decorative book spine */}
-              <div className="absolute top-0 bottom-0 left-0 w-2 bg-[#2d6a4f]/70 group-hover:bg-[#2d6a4f] transition-colors" />
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 texts-reveal">
+          {displayProjects.map((item) => (
+            <article key={item.path} className="min-w-0">
+              <button
+                type="button"
+                disabled={!item.isAvailable}
+                onClick={() => {
+                  if (item.isAvailable) onOpenProject(item.path)
+                }}
+                className="group relative overflow-hidden w-full text-left flex flex-col justify-between min-h-48 h-full p-5 rounded-xl border border-[#e5ddd3] bg-[#faf8f5] hover:bg-white hover:border-[#dacdbe] hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2d6a4f]/40 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                {/* Left decorative book spine */}
+                <div className="absolute top-0 bottom-0 left-0 w-2 bg-[#2d6a4f]/70 group-hover:bg-[#2d6a4f] transition-colors" />
 
-              <div className="space-y-2 pl-2">
-                <h3 className="font-bold text-base text-[#2c2523] font-serif line-clamp-1 group-hover:text-[#2d6a4f] transition-colors" title={item.title}>
-                  {item.title || '未命名作品'}
-                </h3>
-                <div className="text-xs text-[#7d6b59] font-mono line-clamp-1" title={item.path}>
-                  {item.path}
-                </div>
-                {item.sourcePath && (
-                  <div className="text-[10px] text-[#baa997] font-mono line-clamp-1" title={`原文：${item.sourcePath}`}>
-                    源：{item.sourcePath}
+                <div className="space-y-2 pl-3 min-w-0 w-full">
+                  <h3 className="font-bold text-base text-[#2c2523] font-serif line-clamp-1 group-hover:text-[#2d6a4f] transition-colors" title={item.title}>
+                    {item.title || '未命名作品'}
+                  </h3>
+                  <div className="text-xs text-[#7d6b59] font-mono truncate" title={item.path}>
+                    {item.path}
                   </div>
-                )}
-              </div>
+                  {item.sourcePath && (
+                    <div className="text-[10px] text-[#baa997] font-mono truncate" title={`原文：${item.sourcePath}`}>
+                      源：{item.sourcePath}
+                    </div>
+                  )}
+                </div>
 
-              <div className="flex items-center justify-between pt-4 border-t border-[#f0eae1] pl-2">
-                <span className="flex items-center gap-1.5 text-xs text-[#7d6b59]">
-                  <Clock size={13} />
-                  {formatLastOpened(item.lastOpenedAt)}
-                </span>
-                {item.isAvailable ? (
-                  <span className="flex items-center gap-1 text-xs font-medium text-[#2d6a4f] group-hover:translate-x-0.5 transition-transform">
-                    <span>继续写作</span>
-                    <ChevronRight size={14} />
+                <div className="flex items-center justify-between gap-2 pt-4 border-t border-[#f0eae1] pl-3 w-full">
+                  <span className="flex items-center gap-1.5 text-xs text-[#7d6b59] whitespace-nowrap shrink-0">
+                    <Clock size={13} />
+                    {formatLastOpened(item.lastOpenedAt)}
                   </span>
-                ) : (
-                  <span className="flex items-center gap-1 text-xs text-amber-600">
-                    <AlertCircle size={13} />
-                    文件不存在
-                  </span>
-                )}
-              </div>
-            </Card>
-          </article>
-        ))}
+                  {item.isAvailable ? (
+                    <span className="flex items-center gap-1 text-xs font-medium text-[#2d6a4f] group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
+                      <span>继续写作</span>
+                      <ChevronRight size={14} />
+                    </span>
+                  ) : (
+                    <span className="flex items-center gap-1 text-xs text-amber-600 whitespace-nowrap shrink-0">
+                      <AlertCircle size={13} />
+                      文件不存在
+                    </span>
+                  )}
+                </div>
+              </button>
+            </article>
+          ))}
+        </div>
       </div>
     </main>
   )

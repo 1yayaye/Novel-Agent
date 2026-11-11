@@ -37,9 +37,9 @@ export function WorkflowGuideBanner({
         </div>
         <div className="workflow-guide-texts">
           <div className="workflow-guide-title">
-            <span>新小说导入就绪 · 建议先完成核心分析</span>
+            <span className="min-w-0 leading-snug">新小说导入就绪 · 建议先完成核心分析</span>
             {needsKnowledge && needsReport && (
-              <span style={{ fontSize: 11, background: 'rgba(45, 90, 39, 0.12)', color: '#2d5a27', padding: '1px 6px', borderRadius: 10, fontWeight: 500 }}>
+              <span className="shrink-0 whitespace-nowrap inline-flex items-center px-1.5 py-0.5 rounded-full text-[11px] font-medium bg-[#2d5a27]/12 text-[#2d5a27]">
                 未初始化
               </span>
             )}
@@ -50,10 +50,11 @@ export function WorkflowGuideBanner({
         </div>
       </div>
 
-      <div className="workflow-guide-actions">
+      <div className="workflow-guide-actions flex-wrap max-w-full">
         {needsKnowledge && (
           <Button
-            className="workflow-guide-primary-btn"
+            size="sm"
+            className="workflow-guide-primary-btn h-auto py-1.5 px-3 rounded-lg text-xs whitespace-nowrap shrink-0"
             disabled={isReadOnly}
             onClick={onStartKnowledgeAnalysis}
             title="逐章提取剧情摘要、人物世界观设定，并自动生成全书宏观大纲草稿"
@@ -67,7 +68,8 @@ export function WorkflowGuideBanner({
         {needsReport && (
           <Button
             variant="outline"
-            className="workflow-guide-sub-btn"
+            size="sm"
+            className="workflow-guide-sub-btn h-auto py-1.5 px-2.5 rounded-lg text-xs whitespace-nowrap shrink-0"
             disabled={isReadOnly}
             onClick={onStartReportAnalysis}
             title="生成六大维度文学分析报告（视角、语言文风、叙事节奏等）"
@@ -80,7 +82,7 @@ export function WorkflowGuideBanner({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="workflow-guide-dismiss-btn"
+          className="workflow-guide-dismiss-btn size-7 p-0 rounded-lg shrink-0"
           onClick={() => setDismissed(true)}
           title="暂时收起提示"
           aria-label="关闭提示"

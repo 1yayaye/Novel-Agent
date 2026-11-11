@@ -6,6 +6,7 @@ describe('Workbench layout', () => {
   it('keeps window layout styles and visible copy aligned', () => {
     const read = (path: string) => readFileSync(resolve(__dirname, '..', path), 'utf8')
     const css = read('src/renderer/styles/index.css')
+    const workbenchLayout = read('src/renderer/features/workbench/WorkbenchLayout.tsx')
     const actionDock = read('src/renderer/features/workbench/ActionDock.tsx')
     const iconButton = read('src/renderer/components/common/IconButton.tsx')
     const knowledge = read('src/renderer/components/dialogs/KnowledgeBaseDialog.tsx')
@@ -30,7 +31,10 @@ describe('Workbench layout', () => {
       expect(css).toContain(selector)
     }
 
-    expect(actionDock).toContain('w-max whitespace-nowrap')
+    expect(workbenchLayout).toContain('@container/main')
+    expect(actionDock).not.toContain('w-max')
+    expect(actionDock).toContain('max-w-[calc(100%-1.5rem)]')
+    expect(actionDock).toContain('@[700px]/main:inline')
     expect(iconButton).toContain('event.preventDefault()')
 
     for (const copy of ['人物 (Characters)', '世界观 (World)', '时间线 (Timeline)', '伏笔 (Foreshadow)', 'search_revision']) {

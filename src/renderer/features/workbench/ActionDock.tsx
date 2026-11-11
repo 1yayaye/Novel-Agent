@@ -2,13 +2,11 @@ import React from 'react'
 import {
   Compass,
   BookOpen,
-  Sparkles,
   Flame,
   FileBarChart,
   ListOrdered,
   Maximize2,
   Minimize2,
-  CheckCircle,
   MessageSquare
 } from 'lucide-react'
 import { useWorkbenchStore, type DrawerType } from '../../stores/useWorkbenchStore'
@@ -91,8 +89,11 @@ export function ActionDock({
   ]
 
   return (
-    <div data-tour="ai-actions" className="absolute bottom-10 left-1/2 -translate-x-1/2 z-30 select-none">
-      <div className="flex w-max whitespace-nowrap items-center gap-1.5 px-3.5 py-1.5 bg-[#faf8f5]/95 backdrop-blur-md border border-[#e5ddd3] shadow-lg shadow-stone-300/30 rounded-full transition-all">
+    <div
+      data-tour="ai-actions"
+      className="pointer-events-none absolute inset-x-0 bottom-14 z-30 flex justify-center px-3 select-none"
+    >
+      <div className="pointer-events-auto flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-center gap-1 @[700px]/main:gap-1.5 px-2.5 @[700px]/main:px-3.5 py-1.5 bg-[#faf8f5]/95 backdrop-blur-md border border-[#e5ddd3] shadow-lg shadow-stone-300/30 rounded-2xl @[480px]/main:rounded-full transition-all">
         {dockButtons.map((btn) => {
           const Icon = btn.icon
           return (
@@ -101,7 +102,7 @@ export function ActionDock({
               variant="ghost"
               size="sm"
               onClick={btn.onClick}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-all active:scale-95 h-auto ${
+              className={`flex items-center gap-1.5 px-2 @[700px]/main:px-2.5 py-1 rounded-full text-xs font-medium transition-all active:scale-95 h-auto shrink-0 whitespace-nowrap ${
                 btn.isActive
                   ? btn.activeClass
                   : 'text-[#54473b] hover:bg-[#efe6da]/80 hover:text-[#2c2523]'
@@ -109,31 +110,31 @@ export function ActionDock({
               title={btn.label}
               aria-label={btn.label}
             >
-              <Icon size={14} className={btn.isActive ? 'currentColor' : btn.colorClass} />
-              <span className="hidden sm:inline">{btn.label}</span>
+              <Icon size={14} className={`shrink-0 ${btn.isActive ? 'currentColor' : btn.colorClass}`} />
+              <span className="hidden @[700px]/main:inline">{btn.label}</span>
             </Button>
           )
         })}
 
-        <div className="h-4 w-px bg-[#e5ddd3] mx-1" />
+        <div className="h-4 w-px bg-[#e5ddd3] mx-0.5 shrink-0" />
 
         {/* Live Word Count indicator */}
         <div
-          className="flex items-center gap-1.5 px-2 py-0.5 text-xs text-[#7d6b59] font-mono"
+          className="flex items-center gap-1.5 px-2 py-0.5 text-xs text-[#7d6b59] font-mono whitespace-nowrap shrink-0"
           title="当前章节字数"
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-[#2d6a4f]" />
+          <span className="w-1.5 h-1.5 rounded-full bg-[#2d6a4f] shrink-0" />
           <span>{wordCount.toLocaleString()} 字</span>
         </div>
 
         {onToggleZenMode && (
           <>
-            <div className="h-4 w-px bg-[#e5ddd3] mx-1" />
+            <div className="h-4 w-px bg-[#e5ddd3] mx-0.5 shrink-0" />
             <Button
               variant="ghost"
               size="icon-sm"
               onClick={onToggleZenMode}
-              className="p-1.5 text-[#7d6b59] hover:text-[#2c2523] hover:bg-[#efe6da] rounded-full transition-colors"
+              className="p-1.5 text-[#7d6b59] hover:text-[#2c2523] hover:bg-[#efe6da] rounded-full transition-colors shrink-0"
               title={isZenMode ? '退出沉浸写作模式 (Esc)' : '进入沉浸全屏写作模式 (Zen Mode)'}
               aria-label={isZenMode ? '退出沉浸' : '沉浸模式'}
             >
