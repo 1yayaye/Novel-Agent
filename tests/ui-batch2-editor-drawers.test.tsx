@@ -29,6 +29,10 @@ import { useProjectStore } from '../src/renderer/stores/useProjectStore'
 import { useTaskStore } from '../src/renderer/stores/useTaskStore'
 import { useWorkbenchStore } from '../src/renderer/stores/useWorkbenchStore'
 
+if (typeof Range.prototype.getClientRects !== 'function') {
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList
+}
+
 const SESSION_ID = '00000000-0000-4000-8000-000000000010'
 const CHAPTER_ID = '00000000-0000-4000-8000-000000000011'
 
