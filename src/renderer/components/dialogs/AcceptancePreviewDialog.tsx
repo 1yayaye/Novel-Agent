@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { Check } from 'lucide-react'
 import { AiFactSuggestion, KnowledgeEntry, KnowledgeKind } from '../../../shared/project'
 import { errorText } from '../../utils/formatters'
@@ -96,9 +96,17 @@ export function AcceptancePreviewDialog({
     }
   }
 
+  const targetEntryItems = useMemo(
+    () =>
+      Object.fromEntries(
+        activeEntries.map((e) => [e.id, `[${knowledgeKindLabel[e.knowledgeKind]}] ${e.title} (v${e.version})`])
+      ),
+    [activeEntries]
+  )
+
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent frame={false} className="flex flex-col max-h-[85vh] sm:max-w-2xl" closeLabel="关闭">
+      <DialogContent frame={false} className="flex flex-col w-[min(92vw,672px)] sm:max-w-2xl max-h-[85vh]" closeLabel="关闭">
         <DialogHeader>
           <DialogTitle>采纳 AI 事实建议</DialogTitle>
           <DialogDescription>
@@ -106,10 +114,10 @@ export function AcceptancePreviewDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {error && <p className="inline-error text-xs text-red-600 px-6">{error}</p>}
+        {error && <p className="inline-error text-xs text-red-600 mx-6 shrink-0">{error}</p>}
 
-        <div className="flex flex-col gap-4 overflow-y-auto pr-1 px-6">
-          <div className="flex gap-6 rounded-xl border border-[#e5ddd3] bg-[#f5efe6] p-3 text-xs">
+        <div className="flex-1 min-h-0 flex flex-col gap-4 overflow-y-auto px-6">
+          <div className="flex flex-wrap gap-x-6 gap-y-2 rounded-xl border border-[#e5ddd3] bg-[#f5efe6] p-3 text-xs">
             <label className="flex items-center gap-2 cursor-pointer">
               <Checkbox
                 checked={mode === 'new'}
@@ -130,14 +138,15 @@ export function AcceptancePreviewDialog({
           </div>
 
           {mode === 'merge' && (
-            <div className="flex flex-col gap-1 text-xs">
+            <div className="flex flex-col gap-1 text-xs min-w-0">
               <label className="text-[#7d6b59] font-medium">目标知识条目</label>
               <Select
                 value={targetEntryId}
+                items={targetEntryItems}
                 onValueChange={(val) => handleTargetChange(val as string)}
               >
-                <SelectTrigger className="rounded-lg border border-[#dacdbe] bg-white px-3 py-2 text-sm text-[#2c2523] outline-none">
-                  <SelectValue />
+                <SelectTrigger className="w-full min-w-0 rounded-lg border border-[#dacdbe] bg-white px-3 py-2 text-sm text-[#2c2523] outline-none">
+                  <SelectValue placeholder="选择目标知识条目..." />
                 </SelectTrigger>
                 <SelectContent>
                   {activeEntries.map((e) => (
@@ -150,8 +159,8 @@ export function AcceptancePreviewDialog({
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-4">
-            <div className="flex flex-col gap-1 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="flex flex-col gap-1 text-xs min-w-0">
               <label className="text-[#7d6b59] font-medium">条目标题</label>
               <Input
                 className="rounded-lg border border-[#dacdbe] bg-white px-3 py-2 text-sm text-[#2c2523] outline-none disabled:bg-[#f5efe6]"
@@ -160,14 +169,15 @@ export function AcceptancePreviewDialog({
                 onChange={(e) => setDraftTitle(e.target.value)}
               />
             </div>
-            <div className="flex flex-col gap-1 text-xs">
+            <div className="flex flex-col gap-1 text-xs min-w-0">
               <label className="text-[#7d6b59] font-medium">知识类型</label>
               <Select
                 value={draftKind}
+                items={knowledgeKindLabel}
                 disabled={mode === 'merge'}
                 onValueChange={(val) => setDraftKind(val as KnowledgeKind)}
               >
-                <SelectTrigger className="rounded-lg border border-[#dacdbe] bg-white px-3 py-2 text-sm text-[#2c2523] outline-none disabled:bg-[#f5efe6]">
+                <SelectTrigger className="w-full min-w-0 rounded-lg border border-[#dacdbe] bg-white px-3 py-2 text-sm text-[#2c2523] outline-none disabled:bg-[#f5efe6]">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -191,7 +201,7 @@ export function AcceptancePreviewDialog({
           </div>
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="shrink-0">
           <Button type="button" variant="ghost" onClick={onClose}>
             取消
           </Button>

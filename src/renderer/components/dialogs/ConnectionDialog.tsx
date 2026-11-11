@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import {
   Activity,
   Key,
@@ -27,7 +27,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@appica/ui-react/tabs'
 import { Button } from '@appica/ui-react/button'
 import { Badge } from '@appica/ui-react/badge'
-import { Card } from '@appica/ui-react/card'
 import { ScrollArea } from '@appica/ui-react/scroll-area'
 import { Checkbox } from '@appica/ui-react/checkbox'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@appica/ui-react/select'
@@ -37,6 +36,7 @@ export function ConnectionDialog({
   initialRoutes = [],
   isReadOnly,
   canUsePipelines,
+  tourMode = false,
   onClose,
   onRoutesChanged
 }: {
@@ -44,6 +44,7 @@ export function ConnectionDialog({
   initialRoutes: TaskRouteSummary[]
   isReadOnly: boolean
   canUsePipelines: boolean
+  tourMode?: boolean
   onClose: () => void
   onRoutesChanged: (routes: TaskRouteSummary[]) => void
 }) {
@@ -92,6 +93,13 @@ export function ConnectionDialog({
   })
 
   const generationConnections = connections.filter((c) => c.kind === 'generation')
+  const routeConnectionItems = useMemo(
+    () => ({
+      unbound: '-- 未绑定 (使用默认或任务回退) --',
+      ...Object.fromEntries(generationConnections.map((c) => [c.id, `${c.name} (${c.model})`]))
+    }),
+    [generationConnections]
+  )
 
   const handleTest = async (c: ModelConnectionSummary) => {
     setTestingId(c.id)
@@ -175,8 +183,8 @@ export function ConnectionDialog({
 
   return (
     <>
-      <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-        <DialogContent frame={false} className="flex flex-col w-[90vw] max-w-[90vw] h-[90vh]" closeLabel="关闭">
+      <Dialog open modal={!tourMode} disablePointerDismissal={tourMode} onOpenChange={(open) => { if (!open) onClose() }}>
+        <DialogContent frame={false} className="connection-dialog flex flex-col w-[90vw] max-w-[90vw] h-[90vh]" closeLabel="关闭">
           <DialogHeader>
             <DialogTitle>模型连接、任务路由与隐私</DialogTitle>
             <DialogDescription>
@@ -187,9 +195,9 @@ export function ConnectionDialog({
           <Tabs
             value={tab}
             onValueChange={(val) => setTab(val as any)}
-            className="flex flex-1 flex-col overflow-hidden px-6"
+            className="flex flex-1 min-h-0 flex-col gap-2 overflow-hidden px-6"
           >
-            <TabsList className="self-start">
+            <TabsList className="self-start max-w-full flex-wrap shrink-0">
               <TabsTrigger value="connections" className="gap-1.5">
                 <Radio size={14} />
                 模型连接 ({connections.length})
@@ -204,12 +212,12 @@ export function ConnectionDialog({
               </TabsTrigger>
             </TabsList>
 
-            {error && <p className="inline-error text-xs text-red-600 mt-2">{error}</p>}
+            {error && <p className="inline-error text-xs text-red-600 mt-2 shrink-0">{error}</p>}
 
             {/* Tab 1: Connections */}
-            <TabsContent value="connections" className="flex flex-1 flex-col overflow-hidden gap-3 mt-2">
-              <div className="flex items-center justify-between border-b border-[#e5ddd3] pb-2 text-xs">
-                <div className="flex items-center gap-2">
+            <TabsContent value="connections" className="flex flex-1 min-h-0 flex-col overflow-hidden gap-3 mt-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 border-b border-[#e5ddd3] pb-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     size="sm"
                     disabled={isReadOnly}
@@ -218,7 +226,7 @@ export function ConnectionDialog({
                     <Plus size={14} />
                     新建模型连接
                   </Button>
-                  <div className="flex gap-1">
+                  <div className="flex flex-wrap gap-1">
                     {[
                       { id: 'all', label: `全部 (${connections.length})` },
                       { id: 'generation', label: '生成模型' },
@@ -229,7 +237,7 @@ export function ConnectionDialog({
                         type="button"
                         variant={connFilter === f.id ? 'primary' : 'ghost'}
                         size="sm"
-                        className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                        className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
                           connFilter === f.id
                             ? 'bg-[#2d6a4f] text-white'
                             : 'bg-[#efe6da] text-[#7d6b59] hover:bg-[#e5ddd3]'
@@ -243,7 +251,7 @@ export function ConnectionDialog({
                 </div>
               </div>
 
-              <ScrollArea className="flex-1 pr-3">
+              <ScrollArea className="flex-1 min-h-0 pr-3">
                 {loading ? (
                   <p className="p-12 text-center text-xs text-[#7d6b59]">加载中...</p>
                 ) : filteredConnections.length === 0 ? (
@@ -275,18 +283,18 @@ export function ConnectionDialog({
                     </Button>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-3 p-1">
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 p-1">
                     {filteredConnections.map((c) => {
                       const test = testStatus[c.id]
                       const isConfirmed = Boolean(c.confirmedContentTargetFingerprint)
                       return (
-                        <Card key={c.id} className="flex flex-col gap-2.5 p-4 bg-white border-[#e5ddd3]">
-                          <div className="flex items-start justify-between">
-                            <div className="flex flex-col gap-0.5">
-                              <strong className="text-sm text-[#2c2523]">{c.name}</strong>
-                              <span className="font-mono text-xs text-[#7d6b59]">{c.model}</span>
+                        <div key={c.id} className="flex flex-col gap-2.5 rounded-xl border border-[#e5ddd3] bg-white p-4">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                              <strong className="text-sm text-[#2c2523] truncate" title={c.name}>{c.name}</strong>
+                              <span className="font-mono text-xs text-[#7d6b59] truncate" title={c.model}>{c.model}</span>
                             </div>
-                            <div className="flex flex-wrap gap-1 justify-end">
+                            <div className="flex flex-wrap gap-1 justify-end shrink-0">
                               <Badge variant={c.kind === 'generation' ? 'primary' : 'secondary'}>
                                 {c.kind === 'generation' ? '生成' : '向量'}
                               </Badge>
@@ -308,19 +316,19 @@ export function ConnectionDialog({
                           </div>
 
                           <div className="flex flex-col gap-1 rounded-lg bg-[#faf8f5] p-2 text-xs text-[#7d6b59]">
-                            <div className="flex justify-between">
-                              <span>主机:</span>
-                              <strong className="text-[#2c2523]">{getEndpointHost(c.baseUrl)}</strong>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="shrink-0 whitespace-nowrap">主机:</span>
+                              <strong className="text-[#2c2523] min-w-0 truncate" title={getEndpointHost(c.baseUrl)}>{getEndpointHost(c.baseUrl)}</strong>
                             </div>
-                            <div className="flex justify-between">
-                              <span>Base URL:</span>
-                              <span className="font-mono text-[11px] truncate max-w-[200px]">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="shrink-0 whitespace-nowrap">Base URL:</span>
+                              <span className="font-mono text-[11px] min-w-0 truncate max-w-[240px]" title={c.baseUrl}>
                                 {c.baseUrl}
                               </span>
                             </div>
                             {c.kind === 'generation' && (
-                              <div className="flex justify-between">
-                                <span>上下文 / 输出:</span>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="shrink-0 whitespace-nowrap">上下文 / 输出:</span>
                                 <span>
                                   {(c.contextWindow / 1000).toFixed(0)}k / {(c.maxOutputTokens / 1000).toFixed(0)}k
                                 </span>
@@ -328,7 +336,7 @@ export function ConnectionDialog({
                             )}
                             {test && (
                               <div
-                                className={`text-[11px] font-medium pt-1 ${
+                                className={`text-[11px] font-medium pt-1 break-words ${
                                   test.success ? 'text-emerald-700' : 'text-red-700'
                                 }`}
                               >
@@ -339,12 +347,12 @@ export function ConnectionDialog({
                             )}
                           </div>
 
-                          <div className="flex items-center justify-between border-t border-[#f5efe6] pt-2">
-                            <div className="flex gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#f5efe6] pt-2">
+                            <div className="flex flex-wrap gap-2">
                               <Button
                                 size="sm"
                                 variant="outline"
-                                className="h-7 text-xs"
+                                className="h-7 text-xs shrink-0"
                                 disabled={testingId === c.id}
                                 onClick={() => void handleTest(c)}
                               >
@@ -355,7 +363,7 @@ export function ConnectionDialog({
                                 <Button
                                   size="sm"
                                   variant="outline"
-                                  className="h-7 text-xs text-amber-700 border-amber-300"
+                                  className="h-7 text-xs text-amber-700 border-amber-300 shrink-0"
                                   onClick={() => setConfirmingConn(c)}
                                 >
                                   <ShieldAlert size={13} />
@@ -363,7 +371,7 @@ export function ConnectionDialog({
                                 </Button>
                               )}
                             </div>
-                            <div className="flex gap-1">
+                            <div className="flex gap-1 shrink-0">
                               <Button
                                 size="sm"
                                 variant="ghost"
@@ -386,7 +394,7 @@ export function ConnectionDialog({
                               </Button>
                             </div>
                           </div>
-                        </Card>
+                        </div>
                       )
                     })}
                   </div>
@@ -395,7 +403,7 @@ export function ConnectionDialog({
             </TabsContent>
 
             {/* Tab 2: Task Routes */}
-            <TabsContent value="taskRoutes" className="flex flex-1 flex-col overflow-hidden gap-3 mt-2">
+            <TabsContent value="taskRoutes" className="flex flex-1 min-h-0 flex-col overflow-hidden gap-3 mt-2">
               <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 shrink-0">
                 <Server size={16} className="shrink-0 mt-0.5" />
                 <span>
@@ -403,7 +411,7 @@ export function ConnectionDialog({
                 </span>
               </div>
 
-              <ScrollArea className="flex-1 pr-3">
+              <ScrollArea className="flex-1 min-h-0 pr-3">
                 <div className="flex flex-col gap-2.5 p-1">
                   {(['continue', 'rewrite', 'polish', 'knowledge', 'report', ...(canUsePipelines ? ['style_distill', 'book_summary'] : []), 'chat'] as TaskType[]).map(
                     (taskType) => {
@@ -413,25 +421,26 @@ export function ConnectionDialog({
                       const resolution = route?.resolution || 'unresolved'
 
                       return (
-                        <Card
+                        <div
                           key={taskType}
-                          className="flex items-center justify-between p-3.5 bg-white border-[#e5ddd3]"
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e5ddd3] bg-white p-3.5"
                         >
-                          <div className="flex flex-col gap-0.5">
+                          <div className="flex flex-col gap-0.5 min-w-0 flex-1">
                             <strong className="text-xs text-[#2c2523]">{info.title}</strong>
                             <span className="text-[11px] text-[#7d6b59]">{info.desc}</span>
                           </div>
 
-                          <div className="flex items-center gap-3">
+                          <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
                             <Select
                               value={boundConnId || 'unbound'}
+                              items={routeConnectionItems}
                               disabled={isReadOnly}
                               onValueChange={(val) => {
                                 const resolvedVal = val === 'unbound' || !val ? null : (val as string)
                                 void handleSetRoute(taskType, resolvedVal)
                               }}
                             >
-                              <SelectTrigger className="rounded-lg border border-[#dacdbe] bg-white px-3 py-1.5 text-xs text-[#2c2523] outline-none min-w-[240px]">
+                              <SelectTrigger className="rounded-lg border border-[#dacdbe] bg-white px-3 py-1.5 text-xs text-[#2c2523] outline-none min-w-[200px] sm:min-w-[240px] max-w-full">
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
@@ -445,6 +454,7 @@ export function ConnectionDialog({
                             </Select>
 
                             <Badge
+                              className="shrink-0 whitespace-nowrap"
                               variant={
                                 boundConnId
                                   ? resolution === 'resolved'
@@ -460,7 +470,7 @@ export function ConnectionDialog({
                                 : '未绑定'}
                             </Badge>
                           </div>
-                        </Card>
+                        </div>
                       )
                     }
                   )}
@@ -469,10 +479,10 @@ export function ConnectionDialog({
             </TabsContent>
 
             {/* Tab 3: Privacy */}
-            <TabsContent value="privacy" className="flex flex-1 flex-col overflow-hidden gap-3 mt-2">
-              <ScrollArea className="flex-1 pr-3">
+            <TabsContent value="privacy" className="flex flex-1 min-h-0 flex-col overflow-hidden gap-3 mt-2">
+              <ScrollArea className="flex-1 min-h-0 pr-3">
                 <div className="flex flex-col gap-4 p-1">
-                  <Card className="flex flex-col gap-2 p-4 bg-white border-[#e5ddd3] text-xs leading-relaxed text-[#54473b]">
+                  <div className="flex flex-col gap-2 rounded-xl border border-[#e5ddd3] bg-white p-4 text-xs leading-relaxed text-[#54473b]">
                     <h3 className="text-sm font-semibold text-[#2c2523]">
                       🔒 本地优先与隐私保护策略
                     </h3>
@@ -490,17 +500,17 @@ export function ConnectionDialog({
                       3. <strong>系统级加密存储</strong>：API Key 与敏感鉴权信息在本地通过 OS
                       凭据库（Windows DPAPI）严密加密，严禁随作品项目文件分发。
                     </p>
-                  </Card>
+                  </div>
 
-                  <Card className="flex flex-col gap-3 p-4 bg-white border-[#e5ddd3] text-xs">
-                    <div className="flex items-center justify-between">
-                      <div className="flex flex-col gap-1">
+                  <div className="flex flex-col gap-3 rounded-xl border border-[#e5ddd3] bg-white p-4 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="flex flex-col gap-1 min-w-0 flex-1">
                         <h3 className="text-sm font-semibold text-[#2c2523]">会话详细诊断日志</h3>
                         <p className="text-[#7d6b59]">
                           开启后将把请求 payload 与模型响应记录至当前会话调试目录。退出应用时将自动彻底销毁。
                         </p>
                       </div>
-                      <label className="flex items-center gap-2 font-semibold text-[#2c2523] cursor-pointer">
+                      <label className="flex items-center gap-2 font-semibold text-[#2c2523] cursor-pointer shrink-0 whitespace-nowrap">
                         <Checkbox
                           checked={Boolean(logState?.detailedLoggingEnabled)}
                           onCheckedChange={(checked) => void handleToggleDetailedLogs(Boolean(checked))}
@@ -538,13 +548,13 @@ export function ConnectionDialog({
                         清空会话详细日志
                       </Button>
                     </div>
-                  </Card>
+                  </div>
                 </div>
               </ScrollArea>
             </TabsContent>
           </Tabs>
 
-          <DialogFooter className="flex items-center justify-between border-t border-[#e5ddd3] pt-3 text-[11px] text-[#7d6b59]">
+          <DialogFooter className="sm:justify-between flex-wrap gap-2 shrink-0 border-t border-[#e5ddd3] pt-3 text-[11px] text-[#7d6b59]">
             <span>单连接串行优先调度 · 429 退避重试 · 1次结构化 JSON 修复</span>
             <Button variant="ghost" onClick={onClose}>
               关闭

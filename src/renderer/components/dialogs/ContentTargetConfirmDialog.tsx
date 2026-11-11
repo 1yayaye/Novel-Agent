@@ -5,7 +5,6 @@ import { errorText } from '../../utils/formatters'
 import { getEndpointHost, computeSha256Fingerprint } from '../../utils/crypto'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@appica/ui-react/dialog'
 import { Button } from '@appica/ui-react/button'
-import { Card } from '@appica/ui-react/card'
 
 export function ContentTargetConfirmDialog({
   connection,
@@ -44,7 +43,7 @@ export function ContentTargetConfirmDialog({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent frame={false} className="flex flex-col" closeLabel="关闭">
+      <DialogContent frame={false} className="flex flex-col max-h-[85vh]" closeLabel="关闭">
         <DialogHeader>
           <DialogTitle>确认联网目标端点</DialogTitle>
           <DialogDescription>
@@ -52,7 +51,7 @@ export function ContentTargetConfirmDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-3 text-xs px-6">
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3 text-xs px-6">
           <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800">
             <AlertTriangle size={18} className="shrink-0 mt-0.5" />
             <span className="leading-relaxed">
@@ -60,22 +59,22 @@ export function ContentTargetConfirmDialog({
             </span>
           </div>
 
-          <Card className="flex flex-col gap-2 p-3 bg-white border-[#e5ddd3]">
-            <div className="flex justify-between border-b border-[#f5efe6] pb-1.5">
-              <strong className="text-[#7d6b59]">连接名称</strong>
-              <span className="text-[#2c2523] font-medium">{connection.name}</span>
+          <div className="flex flex-col gap-2 rounded-xl border border-[#e5ddd3] bg-white p-3">
+            <div className="flex items-start justify-between gap-3 border-b border-[#f5efe6] pb-1.5">
+              <strong className="shrink-0 whitespace-nowrap text-[#7d6b59]">连接名称</strong>
+              <span className="min-w-0 text-right break-words text-[#2c2523] font-medium">{connection.name}</span>
             </div>
-            <div className="flex justify-between border-b border-[#f5efe6] pb-1.5">
-              <strong className="text-[#7d6b59]">模型 ID</strong>
-              <span className="font-mono text-[#2c2523]">{connection.model}</span>
+            <div className="flex items-start justify-between gap-3 border-b border-[#f5efe6] pb-1.5">
+              <strong className="shrink-0 whitespace-nowrap text-[#7d6b59]">模型 ID</strong>
+              <span className="min-w-0 text-right break-all font-mono text-[#2c2523]">{connection.model}</span>
             </div>
-            <div className="flex justify-between border-b border-[#f5efe6] pb-1.5">
-              <strong className="text-[#7d6b59]">目标主机</strong>
-              <span className="font-medium text-[#2d6a4f]">{endpointHost}</span>
+            <div className="flex items-start justify-between gap-3 border-b border-[#f5efe6] pb-1.5">
+              <strong className="shrink-0 whitespace-nowrap text-[#7d6b59]">目标主机</strong>
+              <span className="min-w-0 text-right break-words font-medium text-[#2d6a4f]">{endpointHost}</span>
             </div>
-            <div className="flex justify-between border-b border-[#f5efe6] pb-1.5">
-              <strong className="text-[#7d6b59]">Base URL</strong>
-              <span className="font-mono text-[#7d6b59] text-[11px] truncate max-w-[240px]">
+            <div className="flex items-center justify-between gap-3 border-b border-[#f5efe6] pb-1.5">
+              <strong className="shrink-0 whitespace-nowrap text-[#7d6b59]">Base URL</strong>
+              <span className="min-w-0 truncate max-w-[260px] font-mono text-[#7d6b59] text-[11px]" title={connection.baseUrl}>
                 {connection.baseUrl}
               </span>
             </div>
@@ -85,12 +84,12 @@ export function ContentTargetConfirmDialog({
                 {fingerprint || '计算中...'}
               </div>
             </div>
-          </Card>
+          </div>
 
           {error && <p className="inline-error text-xs text-red-600">{error}</p>}
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="shrink-0">
           <Button type="button" variant="ghost" onClick={onClose}>
             取消
           </Button>
