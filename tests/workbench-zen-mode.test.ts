@@ -133,23 +133,20 @@ describe('Ticket 01: Zen Mode Esc Exit and Window Controls Loop', () => {
     ).toBe(false)
   })
 
-  it('verifies stylesheet definitions for smooth grid transitions and zen window controls', () => {
+  it('verifies stylesheet definitions for inline zen window controls and reduced motion', () => {
     const cssPath = resolve(__dirname, '../src/renderer/styles/index.css')
     const css = readFileSync(cssPath, 'utf8')
+    const transitionsPath = resolve(__dirname, '../src/renderer/styles/transitions.css')
+    const transitionsCss = readFileSync(transitionsPath, 'utf8')
 
-    // Grid transition on workbench body
-    expect(css).toContain('transition:grid-template-columns .25s cubic-bezier(0.16,1,0.3,1)')
+    // Obsolete grid-collapse rules removed
+    expect(css).not.toContain('.zen-body{grid-template-columns')
 
-    // Zen body collapses left rail, chapter panel, and inspector to 0px
-    expect(css).toContain('.zen-body{grid-template-columns:0px 0px 1fr 0px!important')
-
-    // Transition on sidebars for smooth collapse
-    expect(css).toContain('.zen-body .left-rail,.zen-body .chapter-panel,.zen-body .inspector{opacity:0;pointer-events:none;border:none;padding:0;overflow:hidden}')
-
-    // Zen window controls styling
-    expect(css).toContain('.zen-window-controls{position:absolute;right:12px;top:0;bottom:0;display:flex;align-items:center;-webkit-app-region:no-drag;z-index:10}')
+    // Zen window controls flow inline inside EditorHeader without overlapping adjacent buttons
+    expect(css).toContain('.zen-window-controls{display:flex;align-items:center;flex-shrink:0;-webkit-app-region:no-drag}')
+    expect(css).not.toContain('.zen-window-controls{position:absolute')
 
     // Reduced motion accessibility
-    expect(css).toContain('@media (prefers-reduced-motion:reduce)')
+    expect(transitionsCss).toContain('@media (prefers-reduced-motion: reduce)')
   })
 })

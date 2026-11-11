@@ -61,9 +61,9 @@ describe('Ticket 08: CodeMirror Search Panel Theme Integration & Drawer Toggle S
     expect(css).toContain('.theme-dark .cm-panel.cm-search button.cm-button:hover,.dark .cm-panel.cm-search button.cm-button:hover{background:#1f3a1d;color:#4ade80;border-color:#4ade80}')
   })
 
-  it('targets drawer toggle button with explicit .drawer-toggle-button class on wide screens', () => {
-    expect(css).toContain('@media(min-width:1440px){.drawer-toggle-button{display:none!important}}')
+  it('keeps IconButton className forwarding without obsolete drawer-toggle media query hacks', () => {
     expect(css).not.toContain('.toolbar>.icon-button:last-child')
+    expect(css).not.toContain('.drawer-toggle-button')
     expect(workbenchTsx).toContain('className="drawer-toggle-button"')
     expect(workbenchTsx).toContain('label="显示章节信息"')
     expect(iconButtonTsx).toContain('className')

@@ -8,15 +8,19 @@ export function HighlightedText({ text, highlightOffsets }: { text: string; high
   const parts: React.ReactNode[] = []
   let lastIndex = 0
 
-  highlightOffsets.forEach(([start, end], idx) => {
+  highlightOffsets.forEach(([rawStart, rawEnd], idx) => {
+    const start = Math.max(lastIndex, Math.min(rawStart, text.length))
+    const end = Math.max(start, Math.min(rawEnd, text.length))
     if (start > lastIndex) {
       parts.push(text.slice(lastIndex, start))
     }
-    parts.push(
-      <mark key={idx} className="search-highlight">
-        {text.slice(start, end)}
-      </mark>
-    )
+    if (end > start) {
+      parts.push(
+        <mark key={idx} className="search-highlight">
+          {text.slice(start, end)}
+        </mark>
+      )
+    }
     lastIndex = end
   })
 

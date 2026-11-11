@@ -3,7 +3,7 @@ import { Sliders } from 'lucide-react'
 import { Button } from '@appica/ui-react/button'
 import type { ImportPreviewResult, OpenProjectResult } from '../shared/project'
 import { errorText } from './utils/formatters'
-import { WindowControls } from './components/common/WindowControls'
+import { isWinUiHost, WindowControls } from './components/common/WindowControls'
 import { ToastProvider } from './components/common/Toast'
 import { ProjectShelf } from './features/shelf/ProjectShelf'
 import { ImportPreviewModal } from './features/shelf/ImportPreviewModal'
@@ -77,6 +77,27 @@ export default function App() {
     }
   }
 
+  const nativeHost = isWinUiHost()
+  const shelfUtilities = (
+    <>
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={() => setIsGlobalPromptOpen(true)}
+        className="flex items-center gap-1.5 px-2.5 py-1 text-xs text-[#54473b] hover:text-[#2c2523] hover:bg-[#efe6da] rounded-lg transition-colors h-7"
+        title="配置全局提示词模块"
+      >
+        <Sliders size={13} className="text-[#2d6a4f]" />
+        <span>提示词设置</span>
+      </Button>
+      <div className="h-3 w-px bg-[#e5ddd3]" />
+      <div className="flex items-center gap-1.5 text-[11px]">
+        <span className="w-1.5 h-1.5 rounded-full bg-[#2d6a4f]" />
+        <span>本地离线存储</span>
+      </div>
+    </>
+  )
+
   return (
     <ToastProvider>
         {project ? (
@@ -93,34 +114,26 @@ export default function App() {
           </Suspense>
         ) : (
           <div className="flex flex-col h-screen w-screen bg-[#faf8f5] overflow-hidden select-none">
-            {/* Shelf Topbar with drag region */}
-            <header className="drag-region h-11 border-b border-[#e5ddd3] bg-[#faf8f5] flex items-center justify-between px-4 shrink-0">
-              <div className="no-drag-region flex items-center gap-2">
-                <span className="font-bold text-xs tracking-wider text-[#2c2523] font-serif">
-                  Novel Agent
-                </span>
-                <span className="text-[10px] text-[#7d6b59] font-sans">by matsuri</span>
+            {nativeHost ? (
+              <div className="flex items-center justify-end gap-3 px-6 pt-3 shrink-0 text-xs text-[#7d6b59]">
+                {shelfUtilities}
               </div>
-              <div className="no-drag-region flex items-center gap-3 text-xs text-[#7d6b59]">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setIsGlobalPromptOpen(true)}
-                  className="flex items-center gap-1.5 px-2.5 py-1 text-xs text-[#54473b] hover:text-[#2c2523] hover:bg-[#efe6da] rounded-lg transition-colors h-7"
-                  title="配置全局提示词模块"
-                >
-                  <Sliders size={13} className="text-[#2d6a4f]" />
-                  <span>提示词设置</span>
-                </Button>
-                <div className="h-3 w-px bg-[#e5ddd3]" />
-                <div className="flex items-center gap-1.5 text-[11px]">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#2d6a4f]" />
-                  <span>本地离线存储</span>
+            ) : (
+              /* Standalone browser shelf topbar with drag region */
+              <header className="drag-region h-11 border-b border-[#e5ddd3] bg-[#faf8f5] flex items-center justify-between gap-3 px-4 shrink-0">
+                <div className="no-drag-region flex items-center gap-2 min-w-0">
+                  <span className="font-bold text-xs tracking-wider text-[#2c2523] font-serif truncate">
+                    Novel Agent
+                  </span>
+                  <span className="text-[10px] text-[#7d6b59] font-sans shrink-0">by matsuri</span>
                 </div>
-                <div className="h-3 w-px bg-[#e5ddd3]" />
-                <WindowControls />
-              </div>
-            </header>
+                <div className="no-drag-region flex items-center gap-3 shrink-0 text-xs text-[#7d6b59]">
+                  {shelfUtilities}
+                  <div className="h-3 w-px bg-[#e5ddd3]" />
+                  <WindowControls />
+                </div>
+              </header>
+            )}
 
             {/* Shelf main content */}
             <ProjectShelf

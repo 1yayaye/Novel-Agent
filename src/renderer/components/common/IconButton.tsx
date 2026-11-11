@@ -24,6 +24,7 @@ export const IconButton = ({
       <TooltipTrigger
         render={
           <Button
+            type="button"
             variant="ghost"
             size="icon-sm"
             className={`icon-button ${className}`.trim()}
