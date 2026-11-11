@@ -5,7 +5,6 @@ import { errorText, formatDate } from '../../utils/formatters'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@appica/ui-react/dialog'
 import { Button } from '@appica/ui-react/button'
 import { Badge } from '@appica/ui-react/badge'
-import { Card } from '@appica/ui-react/card'
 import { ScrollArea } from '@appica/ui-react/scroll-area'
 
 export function SynopsisDialog({
@@ -52,10 +51,10 @@ export function SynopsisDialog({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent frame={false} closeLabel="关闭" className="sm:max-w-4xl flex flex-col max-h-[85vh]">
-        <DialogHeader>
-          <div className="flex items-center justify-between pr-8">
-            <div>
+      <DialogContent frame={false} closeLabel="关闭" className="w-[min(92vw,920px)] max-w-[920px] flex flex-col max-h-[85vh]">
+        <DialogHeader className="pe-12">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
               <DialogTitle>全书故事梗概与章节摘要</DialogTitle>
               <DialogDescription>
                 基于各章节摘要自动滚动的全书宏观故事脉络与细分梗概
@@ -63,6 +62,7 @@ export function SynopsisDialog({
             </div>
             <Button
               size="sm"
+              className="shrink-0"
               disabled={isReadOnly}
               onClick={() => {
                 if (summaries.length === 0 && onLaunchAnalysis) {
@@ -85,16 +85,16 @@ export function SynopsisDialog({
 
         {error && <p className="inline-error text-xs text-red-600 px-6">{error}</p>}
 
-        <ScrollArea className="h-[480px] px-6">
-          <div className="flex flex-col gap-4 p-1">
-            <Card className="flex flex-col gap-3 p-4 bg-white border-[#e5ddd3]">
-              <div className="flex items-center justify-between border-b border-[#f5efe6] pb-2">
+        <ScrollArea className="flex-1 min-h-0">
+          <div className="flex flex-col gap-4 px-6 py-3 min-w-0">
+            <div className="flex flex-col gap-3 rounded-xl border border-[#e5ddd3] bg-white p-4 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f5efe6] pb-2">
                 <div className="flex items-center gap-2 text-sm font-semibold text-[#2c2523]">
-                  <Compass size={18} className="text-[#2d6a4f]" />
+                  <Compass size={18} className="text-[#2d6a4f] shrink-0" />
                   <span>全书宏观故事脉络</span>
                 </div>
                 {synopsis && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Badge variant={synopsis.state === 'current' ? 'primary' : 'secondary'}>
                       {synopsis.state === 'current' ? '最新有效' : '已过时 (有章节变动)'}
                     </Badge>
@@ -141,13 +141,13 @@ export function SynopsisDialog({
                   )}
                 </div>
               ) : (
-                <div className="font-serif text-sm leading-relaxed text-[#2c2523] whitespace-pre-wrap">
+                <div className="font-serif text-sm leading-relaxed text-[#2c2523] whitespace-pre-wrap break-words min-w-0">
                   {synopsis.summary}
                 </div>
               )}
-            </Card>
+            </div>
 
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-2 min-w-0">
               <h3 className="text-xs font-semibold text-[#7d6b59]">
                 各章节摘要明细 ({summaries.length})
               </h3>
@@ -170,24 +170,24 @@ export function SynopsisDialog({
                   </Button>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {summaries.map((sum) => (
-                    <Card key={sum.id} className="flex flex-col gap-2 p-3 bg-white border-[#e5ddd3]">
-                      <div className="flex items-center justify-between">
-                        <strong className="text-xs text-[#2c2523] truncate">
+                    <div key={sum.id} className="flex flex-col gap-2 rounded-xl border border-[#e5ddd3] bg-white p-3 min-w-0">
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <strong className="text-xs text-[#2c2523] truncate min-w-0 flex-1">
                           {sum.chapterTitle ?? '章节'}
                         </strong>
-                        <Badge variant={sum.state === 'current' ? 'primary' : 'secondary'}>
+                        <Badge variant={sum.state === 'current' ? 'primary' : 'secondary'} className="shrink-0">
                           {sum.state === 'current' ? `v${sum.chapterVersion}` : '已过时'}
                         </Badge>
                       </div>
-                      <p className="text-xs leading-relaxed text-[#54473b] line-clamp-3">
+                      <p className="text-xs leading-relaxed text-[#54473b] whitespace-pre-wrap break-words min-w-0">
                         {sum.summary}
                       </p>
                       <span className="text-[10px] text-[#9c8874]">
                         {formatDate(sum.createdAt)}
                       </span>
-                    </Card>
+                    </div>
                   ))}
                 </div>
               )}
@@ -195,8 +195,8 @@ export function SynopsisDialog({
           </div>
         </ScrollArea>
 
-        <DialogFooter className="flex items-center justify-between border-t border-[#e5ddd3] pt-3 text-[11px] text-[#7d6b59]">
-          <span>章节正文修改后，对应章节摘要及全书大纲将自动标记为过时状态</span>
+        <DialogFooter className="sm:justify-between flex-wrap gap-2 shrink-0 border-t border-[#e5ddd3] px-6 py-4 text-[11px] text-[#7d6b59]">
+          <span className="min-w-0">章节正文修改后，对应章节摘要及全书大纲将自动标记为过时状态</span>
           <Button variant="ghost" onClick={onClose}>
             关闭
           </Button>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
-import { Button } from '@appica/ui-react/button'
+import { createPortal } from 'react-dom'
 import {
   Radio,
   BookOpen,
@@ -195,33 +195,42 @@ export function SpotlightTour({
     if (targetEl) {
       const rect = targetEl.getBoundingClientRect()
       const padding = 6
+      const left = Math.max(0, rect.left - padding)
+      const top = Math.max(0, rect.top - padding)
+      const right = Math.min(window.innerWidth, rect.right + padding)
+      const bottom = Math.min(window.innerHeight, rect.bottom + padding)
 
       const computedRect: SpotlightRect = {
-        top: Math.max(0, rect.top - padding),
-        left: Math.max(0, rect.left - padding),
-        width: Math.min(window.innerWidth, rect.width + padding * 2),
-        height: Math.min(window.innerHeight, rect.height + padding * 2)
+        top,
+        left,
+        width: Math.max(0, right - left),
+        height: Math.max(0, bottom - top)
       }
       setTargetRect(computedRect)
     } else {
       // Fallback to screen center
+      const fallbackWidth = Math.min(400, Math.max(0, window.innerWidth - 40))
+      const fallbackHeight = Math.min(240, Math.max(0, window.innerHeight - 40))
       setTargetRect({
-        top: Math.max(20, window.innerHeight / 2 - 120),
-        left: Math.max(20, window.innerWidth / 2 - 200),
-        width: Math.min(400, window.innerWidth - 40),
-        height: 240
+        top: Math.max(20, (window.innerHeight - fallbackHeight) / 2),
+        left: Math.max(20, (window.innerWidth - fallbackWidth) / 2),
+        width: fallbackWidth,
+        height: fallbackHeight
       })
     }
   }, [currentStep])
 
-  // Recalculate tooltip position based on target rect and preferred placement
-  useEffect(() => {
+  // Recalculate tooltip position based on target rect, measured card size, and preferred placement
+  const updateTooltipPosition = useCallback(() => {
     if (!targetRect || !currentStep) return
 
-    const tooltipWidth = 440
-    const tooltipHeight = 290
+    const measuredRect = tooltipRef.current?.getBoundingClientRect()
+    const fallbackWidth = Math.min(440, Math.max(240, window.innerWidth - 32))
+    const fallbackHeight = Math.min(290, Math.max(180, window.innerHeight - 32))
+    const tooltipWidth = measuredRect && measuredRect.width > 0 ? measuredRect.width : fallbackWidth
+    const tooltipHeight = measuredRect && measuredRect.height > 0 ? measuredRect.height : fallbackHeight
     const gap = 16
-    const margin = 20
+    const margin = window.innerWidth < 480 ? 12 : 20
 
     let top = 0
     let left = 0
@@ -246,18 +255,23 @@ export function SpotlightTour({
       left = window.innerWidth / 2 - tooltipWidth / 2
     }
 
-    // Boundary constraints
-    if (left < margin) left = margin
-    if (left + tooltipWidth > window.innerWidth - margin) {
-      left = window.innerWidth - tooltipWidth - margin
-    }
-    if (top < margin) top = margin
-    if (top + tooltipHeight > window.innerHeight - margin) {
-      top = window.innerHeight - tooltipHeight - margin
-    }
+    // Clamp to viewport bounds cleanly even on narrow/short windows
+    const maxLeft = Math.max(margin, window.innerWidth - tooltipWidth - margin)
+    const maxTop = Math.max(margin, window.innerHeight - tooltipHeight - margin)
+    left = Math.min(Math.max(margin, left), maxLeft)
+    top = Math.min(Math.max(margin, top), maxTop)
 
-    setTooltipPos({ top, left })
+    setTooltipPos((prev) =>
+      Math.abs(prev.top - top) < 1 && Math.abs(prev.left - left) < 1 ? prev : { top, left }
+    )
   }, [targetRect, currentStep])
+
+  useEffect(() => {
+    if (!active || !targetRect || !currentStep) return
+    updateTooltipPosition()
+    const rafId = window.requestAnimationFrame(updateTooltipPosition)
+    return () => window.cancelAnimationFrame(rafId)
+  }, [active, targetRect, currentStep, currentIndex, updateTooltipPosition])
 
   useEffect(() => {
     if (!isOpen) return
@@ -339,10 +353,12 @@ export function SpotlightTour({
     }
   }
 
-  return active && currentStep ? (
+  if (!active || !currentStep) return null
+
+  const overlay = (
         <div
           key="spotlight-tour-layer"
-          className="spotlight-tour-layer"
+          className="spotlight-tour-layer fixed inset-0 z-[60]"
           role="dialog"
           aria-modal="true"
           aria-label="沉浸式新手实景引导"
@@ -360,7 +376,7 @@ export function SpotlightTour({
           {/* Floating Tooltip Card */}
           <div
             ref={tooltipRef}
-            className="spotlight-tooltip-card"
+            className="spotlight-tooltip-card max-h-[calc(100vh-2rem)]"
             style={{
               top: `${tooltipPos.top}px`,
               left: `${tooltipPos.left}px`
@@ -380,14 +396,15 @@ export function SpotlightTour({
                   <span>实景沉浸中</span>
                 </div>
               )}
-              <Button
-                variant="ghost"
-                className="tour-close-btn"
+              <button
+                type="button"
+                className="tour-close-btn inline-flex items-center justify-center border-0 bg-transparent cursor-pointer hover:bg-[#efe6da]"
                 title="退出引导 (Esc)"
+                aria-label="退出引导"
                 onClick={() => handleFinish(false)}
               >
                 <X size={16} />
-              </Button>
+              </button>
             </div>
 
             {/* Card Content */}
@@ -412,41 +429,42 @@ export function SpotlightTour({
             <div className="tour-card-footer">
               <div className="tour-dots">
                 {steps.map((_, idx) => (
-                  <Button
+                  <button
                     key={idx}
-                    variant="ghost"
-                    className={`tour-dot ${idx === currentIndex ? 'active' : ''} ${
+                    type="button"
+                    className={`tour-dot border-0 ${idx === currentIndex ? 'active' : ''} ${
                       idx < currentIndex ? 'passed' : ''
                     }`}
                     title={`跳转至第 ${idx + 1} 步`}
+                    aria-label={`跳转至第 ${idx + 1} 步`}
                     onClick={() => setCurrentIndex(idx)}
                   />
                 ))}
               </div>
 
               <div className="tour-actions">
-                <Button
-                  variant="ghost"
-                  className="tour-btn text"
+                <button
+                  type="button"
+                  className="tour-btn text inline-flex items-center justify-center gap-1 border border-transparent bg-transparent hover:bg-[#efe6da]"
                   onClick={() => handleFinish(false)}
                 >
                   跳过引导
-                </Button>
+                </button>
 
                 {currentIndex > 0 && (
-                  <Button
-                    variant="outline"
-                    className="tour-btn secondary"
+                  <button
+                    type="button"
+                    className="tour-btn secondary inline-flex items-center justify-center gap-1 border border-[#dacdbe] bg-white hover:bg-[#f5efe6]"
                     onClick={handlePrev}
                   >
                     <ChevronLeft size={14} />
                     上一步
-                  </Button>
+                  </button>
                 )}
 
-                <Button
-                  variant="primary"
-                  className="tour-btn primary"
+                <button
+                  type="button"
+                  className="tour-btn primary inline-flex items-center justify-center gap-1 border border-transparent hover:bg-[#23533e]"
                   onClick={handleNext}
                 >
                   {currentIndex < steps.length - 1 ? (
@@ -460,10 +478,12 @@ export function SpotlightTour({
                       完成探索
                     </>
                   )}
-                </Button>
+                </button>
               </div>
             </div>
           </div>
         </div>
-  ) : null
+  )
+
+  return typeof document !== 'undefined' ? createPortal(overlay, document.body) : overlay
 }
