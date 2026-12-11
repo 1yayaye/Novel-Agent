@@ -1,0 +1,149 @@
+@import "tailwindcss";
+
+@theme {
+  --color-desk: #F7F8FA;
+  --color-paper: #FFFFFF;
+  --color-inset: #EEF1F5;
+  --color-ink: #18202C;
+  --color-ink-muted: #546175;
+  --color-ink-subtle: #7B8798;
+  --color-cobalt: #2B5CE6;
+  --color-cobalt-hover: #214BC4;
+  --color-cobalt-soft: #E8F0FE;
+  --color-jade: #157F5E;
+  --color-jade-soft: #E6F5EF;
+  --color-crimson: #C23B3B;
+  --color-crimson-soft: #FCECEC;
+  --color-amber: #B26A00;
+  --color-amber-soft: #FFF5E5;
+  --color-line: #DCE2EC;
+  --color-line-strong: #C5CEDC;
+
+  --font-sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "Georgia", serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    background-color: var(--color-desk);
+    color: var(--color-ink);
+  }
+
+  * {
+    border-color: var(--color-line);
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: rgba(84, 97, 117, 0.24);
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(84, 97, 117, 0.4);
+  }
+}
+
+/* Editorial TipTap manuscript canvas */
+.manuscript-editor .ProseMirror {
+  outline: none;
+  font-family: var(--font-serif);
+  font-size: 1.0625rem;
+  line-height: 1.95;
+  color: var(--color-ink);
+  min-height: calc(100vh - 260px);
+  letter-spacing: 0.01em;
+}
+
+.manuscript-editor .ProseMirror h1 {
+  font-size: 1.625rem;
+  font-weight: 600;
+  line-height: 1.35;
+  margin-top: 0.25rem;
+  margin-bottom: 1.25rem;
+  color: var(--color-ink);
+}
+
+.manuscript-editor .ProseMirror h2 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.45;
+  margin-top: 1.75rem;
+  margin-bottom: 0.875rem;
+  color: var(--color-ink);
+}
+
+.manuscript-editor .ProseMirror h3 {
+  font-size: 1.1rem;
+  font-weight: 600;
+  line-height: 1.5;
+  margin-top: 1.25rem;
+  margin-bottom: 0.625rem;
+}
+
+.manuscript-editor .ProseMirror p {
+  margin-top: 0;
+  margin-bottom: 1.05em;
+}
+
+.manuscript-editor .ProseMirror blockquote {
+  border-left: 3px solid var(--color-line-strong);
+  padding-left: 1rem;
+  margin: 1rem 0;
+  color: var(--color-ink-muted);
+}
+
+.manuscript-editor .ProseMirror hr {
+  border: none;
+  border-top: 1px solid var(--color-line);
+  margin: 1.75rem 0;
+}
+
+.manuscript-editor .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--color-ink-subtle);
+  pointer-events: none;
+  height: 0;
+}
+
+/* Inline Suggestion highlight inside ProseMirror (color-only transition, no shadow/filter animation) */
+.suggestion-inline-mark {
+  background-color: var(--color-cobalt-soft);
+  border-bottom: 2px solid var(--color-cobalt);
+  border-radius: 2px;
+  padding: 1px 0;
+  cursor: pointer;
+  transition: background-color 140ms ease-out;
+}
+
+.suggestion-inline-mark[data-active="true"] {
+  background-color: #D2E3FC;
+  border-bottom-color: var(--color-cobalt-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,510 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { EditorContent, useEditor } from '@tiptap/react';
+import StarterKit from '@tiptap/starter-kit';
+import Placeholder from '@tiptap/extension-placeholder';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  BookMarked,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  Library,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Save,
+  X,
+} from 'lucide-react';
+import type {
+  ApplySuggestionRequest,
+  ChapterDoc,
+  ChapterMeta,
+  ChapterSuggestion,
+  OutlineDoc,
+  WikiDoc,
+} from '@novel-agent/protocol';
+import {
+  countManuscriptWords,
+  markdownToHtml,
+  proseMirrorToMarkdown,
+} from '../lib/markdown';
+import {
+  SUGGESTION_PLUGIN_KEY,
+  SuggestionHighlight,
+} from './suggestion-extension';
+
+export type ActiveDocumentView =
+  | { kind: 'chapter'; id: string }
+  | { kind: 'outline' }
+  | { kind: 'wiki'; path: string };
+
+export interface ManuscriptPaneProps {
+  chapters: ChapterMeta[];
+  activeDoc: ActiveDocumentView;
+  chapterDoc: ChapterDoc | null;
+  outline: OutlineDoc | null;
+  wikiDocs: WikiDoc[];
+  suggestions: ChapterSuggestion[];
+  activeSuggestionId: string | null;
+  savingChapter: boolean;
+  onSelectDoc: (doc: ActiveDocumentView) => void;
+  onSelectSuggestion: (suggestionId: string | null) => void;
+  onSaveChapter: (chapterId: string, content: string) => Promise<void>;
+  onApplySuggestion: (req: ApplySuggestionRequest) => Promise<void>;
+}
+
+const REVIEW_SPRING = {
+  type: 'spring' as const,
+  stiffness: 420,
+  damping: 34,
+  mass: 0.85,
+};
+
+export function ManuscriptPane({
+  chapters,
+  activeDoc,
+  chapterDoc,
+  outline,
+  wikiDocs,
+  suggestions,
+  activeSuggestionId,
+  savingChapter,
+  onSelectDoc,
+  onSelectSuggestion,
+  onSaveChapter,
+  onApplySuggestion,
+}: ManuscriptPaneProps) {
+  const [railOpen, setRailOpen] = useState(true);
+  const [dirty, setDirty] = useState(false);
+  const [liveWordCount, setLiveWordCount] = useState(0);
+  const [applyingId, setApplyingId] = useState<string | null>(null);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const syncingRef = useRef(false);
+  const loadedSignatureRef = useRef<string>('');
+
+  const chapterPendingSuggestions = useMemo(() => {
+    if (activeDoc.kind !== 'chapter') return [];
+    return suggestions.filter(
+      (s) => s.chapterId === activeDoc.id && s.status === 'pending',
+    );
+  }, [activeDoc, suggestions]);
+
+  const activeSuggestion = useMemo(() => {
+    if (chapterPendingSuggestions.length === 0) return null;
+    return (
+      chapterPendingSuggestions.find((s) => s.id === activeSuggestionId) ??
+      chapterPendingSuggestions[0] ??
+      null
+    );
+  }, [chapterPendingSuggestions, activeSuggestionId]);
+
+  const activeSuggestionIndex = activeSuggestion
+    ? chapterPendingSuggestions.findIndex((s) => s.id === activeSuggestion.id)
+    : -1;
+
+  const editor = useEditor({
+    extensions: [
+      StarterKit,
+      Placeholder.configure({
+        placeholder: '在此撰写正文…',
+      }),
+      SuggestionHighlight.configure({
+        onSelectSuggestion: (id) => onSelectSuggestion(id),
+      }),
+    ],
+    content: '<p></p>',
+    onUpdate({ editor: ed }) {
+      if (syncingRef.current) return;
+      setDirty(true);
+      setLiveWordCount(countManuscriptWords(proseMirrorToMarkdown(ed.state.doc)));
+    },
+  });
+
+  // Sync external chapter document loads (initial load, chapter switch, or post-suggestion reload)
+  useEffect(() => {
+    if (!editor || !chapterDoc || activeDoc.kind !== 'chapter') return;
+    const signature = `${chapterDoc.meta.id}::${chapterDoc.meta.updatedAt}::${chapterDoc.content}`;
+    if (loadedSignatureRef.current === signature) return;
+
+    syncingRef.current = true;
+    editor.commands.setContent(markdownToHtml(chapterDoc.content), false);
+    loadedSignatureRef.current = signature;
+    setDirty(false);
+    setLiveWordCount(countManuscriptWords(chapterDoc.content));
+    syncingRef.current = false;
+  }, [editor, chapterDoc, activeDoc]);
+
+  // Push pending suggestions into ProseMirror decorations without altering chapter text
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    const tr = editor.state.tr.setMeta(SUGGESTION_PLUGIN_KEY, {
+      suggestions: chapterPendingSuggestions,
+      activeSuggestionId: activeSuggestion?.id ?? null,
+    });
+    editor.view.dispatch(tr);
+  }, [editor, chapterPendingSuggestions, activeSuggestion?.id]);
+
+  // Cmd/Ctrl+S shortcut to save current chapter
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        if (activeDoc.kind !== 'chapter' || !chapterDoc || !editor) return;
+        e.preventDefault();
+        const markdown = proseMirrorToMarkdown(editor.state.doc);
+        void onSaveChapter(chapterDoc.meta.id, markdown).then(() => {
+          setDirty(false);
+        });
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeDoc, chapterDoc, editor, onSaveChapter]);
+
+  const handleManualSave = async () => {
+    if (!editor || !chapterDoc) return;
+    const markdown = proseMirrorToMarkdown(editor.state.doc);
+    await onSaveChapter(chapterDoc.meta.id, markdown);
+    setDirty(false);
+  };
+
+  const handleDecision = async (
+    suggestion: ChapterSuggestion,
+    decision: 'accept' | 'reject',
+  ) => {
+    if (applyingId) return;
+    setApplyingId(suggestion.id);
+    setApplyError(null);
+    try {
+      await onApplySuggestion({
+        suggestionId: suggestion.id,
+        chapterId: suggestion.chapterId,
+        decision,
+      });
+    } catch (err) {
+      setApplyError(
+        err instanceof Error ? err.message : '处理改稿建议失败，请重试。',
+      );
+    } finally {
+      setApplyingId(null);
+    }
+  };
+
+  const pendingCountByChapter = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of suggestions) {
+      if (s.status !== 'pending') continue;
+      counts.set(s.chapterId, (counts.get(s.chapterId) ?? 0) + 1);
+    }
+    return counts;
+  }, [suggestions]);
+
+  const activeWikiDoc =
+    activeDoc.kind === 'wiki'
+      ? wikiDocs.find((w) => w.path === activeDoc.path) ?? null
+      : null;
+
+  return (
+    <section
+      aria-label="正文画布与章节列表"
+      className="flex h-full min-h-0 flex-1 bg-white"
+    >
+      {railOpen && (
+        <aside className="flex w-56 shrink-0 flex-col border-r border-[#DCE2EC] bg-[#F7F8FA]">
+          <div className="flex h-11 items-center justify-between border-b border-[#DCE2EC] px-3">
+            <span className="text-xs font-semibold text-[#18202C]">章节与资料</span>
+            <button
+              type="button"
+              onClick={() => setRailOpen(false)}
+              aria-label="收起章节列表"
+              className="rounded p-1 text-[#546175] transition-colors hover:bg-[#EEF1F5] hover:text-[#18202C]"
+            >
+              <PanelLeftClose className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-2">
+            <div className="px-2 py-1 text-[11px] font-medium text-[#7B8798]">
+              正文卷章
+            </div>
+            <ul className="space-y-0.5">
+              {chapters.map((ch) => {
+                const isActive =
+                  activeDoc.kind === 'chapter' && activeDoc.id === ch.id;
+                const pendingCount = pendingCountByChapter.get(ch.id) ?? 0;
+                return (
+                  <li key={ch.id}>
+                    <button
+                      type="button"
+                      onClick={() => onSelectDoc({ kind: 'chapter', id: ch.id })}
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
+                        isActive
+                          ? 'bg-[#E8F0FE] font-medium text-[#18202C]'
+                          : 'text-[#546175] hover:bg-[#EEF1F5] hover:text-[#18202C]'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-[#2B5CE6]" />
+                        <span className="truncate">{ch.title}</span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        {pendingCount > 0 && (
+                          <span
+                            title={`${pendingCount} 条待审阅改稿建议`}
+                            className="rounded-full bg-[#2B5CE6] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white"
+                          >
+                            {pendingCount}
+                          </span>
+                        )}
+                        <span className="text-[11px] tabular-nums text-[#7B8798]">
+                          {ch.wordCount}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+
+            <div className="mt-4 px-2 py-1 text-[11px] font-medium text-[#7B8798]">
+              大纲与世界观
+            </div>
+            <ul className="space-y-0.5">
+              <li>
+                <button
+                  type="button"
+                  onClick={() => onSelectDoc({ kind: 'outline' })}
+                  className={`flex w-full items-center gap-1.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
+                    activeDoc.kind === 'outline'
+                      ? 'bg-[#E8F0FE] font-medium text-[#18202C]'
+                      : 'text-[#546175] hover:bg-[#EEF1F5] hover:text-[#18202C]'
+                  }`}
+                >
+                  <BookMarked className="h-3.5 w-3.5 shrink-0 text-[#157F5E]" />
+                  <span className="truncate">全书大纲 (outline.md)</span>
+                </button>
+              </li>
+              {wikiDocs.map((doc) => {
+                const isActive =
+                  activeDoc.kind === 'wiki' && activeDoc.path === doc.path;
+                return (
+                  <li key={doc.path}>
+                    <button
+                      type="button"
+                      onClick={() => onSelectDoc({ kind: 'wiki', path: doc.path })}
+                      className={`flex w-full items-center gap-1.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
+                        isActive
+                          ? 'bg-[#E8F0FE] font-medium text-[#18202C]'
+                          : 'text-[#546175] hover:bg-[#EEF1F5] hover:text-[#18202C]'
+                      }`}
+                    >
+                      <Library className="h-3.5 w-3.5 shrink-0 text-[#546175]" />
+                      <span className="truncate">{doc.title}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </aside>
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col bg-white">
+        <div className="flex h-11 shrink-0 items-center justify-between border-b border-[#DCE2EC] px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            {!railOpen && (
+              <button
+                type="button"
+                onClick={() => setRailOpen(true)}
+                aria-label="展开章节列表"
+                className="rounded p-1 text-[#546175] transition-colors hover:bg-[#EEF1F5] hover:text-[#18202C]"
+              >
+                <PanelLeftOpen className="h-4 w-4" />
+              </button>
+            )}
+
+            <h2 className="truncate text-sm font-semibold text-[#18202C]">
+              {activeDoc.kind === 'chapter'
+                ? chapterDoc?.meta.title ?? '选择章节'
+                : activeDoc.kind === 'outline'
+                  ? '全书大纲'
+                  : activeWikiDoc?.title ?? '设定文档'}
+            </h2>
+
+            {activeDoc.kind === 'chapter' && chapterDoc && (
+              <span className="text-xs tabular-nums text-[#7B8798]">
+                {liveWordCount} 字
+              </span>
+            )}
+          </div>
+
+          {activeDoc.kind === 'chapter' && chapterDoc && (
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-[#7B8798]">
+                {savingChapter ? '保存中…' : dirty ? '有未保存更改' : '已保存'}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleManualSave()}
+                disabled={!dirty || savingChapter}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE2EC] bg-white px-2.5 py-1 text-xs font-medium text-[#18202C] transition-colors hover:bg-[#F7F8FA] disabled:opacity-45"
+              >
+                <Save className="h-3.5 w-3.5 text-[#546175]" />
+                保存
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Inline Suggestion review surface (only for pending chapter suggestions) */}
+        <AnimatePresence>
+          {activeDoc.kind === 'chapter' && activeSuggestion && (
+            <motion.div
+              key={activeSuggestion.id}
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={REVIEW_SPRING}
+              className="shrink-0 border-b border-[#C6DAFF] bg-[#F4F8FF] px-6 py-3.5"
+            >
+              <div
+                role="region"
+                aria-label="内联改稿建议"
+                className="mx-auto max-w-3xl space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-[#2B5CE6] px-2 py-0.5 text-[11px] font-medium text-white">
+                      AI 改稿建议
+                    </span>
+                    <span className="text-xs font-medium text-[#18202C]">
+                      {activeSuggestion.rationale}
+                    </span>
+                  </div>
+
+                  {chapterPendingSuggestions.length > 1 && (
+                    <div className="flex items-center gap-1 text-xs tabular-nums text-[#546175]">
+                      <button
+                        type="button"
+                        aria-label="上一条建议"
+                        onClick={() => {
+                          const prevIdx =
+                            (activeSuggestionIndex -
+                              1 +
+                              chapterPendingSuggestions.length) %
+                            chapterPendingSuggestions.length;
+                          onSelectSuggestion(
+                            chapterPendingSuggestions[prevIdx]?.id ?? null,
+                          );
+                        }}
+                        className="rounded p-1 transition-colors hover:bg-[#E8F0FE]"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                      </button>
+                      <span>
+                        {activeSuggestionIndex + 1} / {chapterPendingSuggestions.length}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="下一条建议"
+                        onClick={() => {
+                          const nextIdx =
+                            (activeSuggestionIndex + 1) %
+                            chapterPendingSuggestions.length;
+                          onSelectSuggestion(
+                            chapterPendingSuggestions[nextIdx]?.id ?? null,
+                          );
+                        }}
+                        className="rounded p-1 transition-colors hover:bg-[#E8F0FE]"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="rounded-lg border border-[#F2C6C6] bg-[#FFF8F8] px-3 py-2 text-xs">
+                    <div className="mb-1 text-[11px] font-medium text-[#C23B3B]">
+                      原文片段
+                    </div>
+                    <p className="font-serif leading-relaxed text-[#546175] line-through">
+                      {activeSuggestion.originalText}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-[#BFE6D6] bg-[#F2FBF7] px-3 py-2 text-xs">
+                    <div className="mb-1 text-[11px] font-medium text-[#157F5E]">
+                      建议修改为
+                    </div>
+                    <p className="font-serif leading-relaxed text-[#18202C]">
+                      {activeSuggestion.proposedText}
+                    </p>
+                  </div>
+                </div>
+
+                {applyError && (
+                  <p className="text-xs text-[#C23B3B]">{applyError}</p>
+                )}
+
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={applyingId !== null}
+                    onClick={() => void handleDecision(activeSuggestion, 'reject')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#DCE2EC] bg-white px-3 py-1.5 text-xs font-medium text-[#546175] transition-colors hover:bg-[#FCECEC] hover:text-[#C23B3B] disabled:opacity-50"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    拒绝
+                  </button>
+                  <button
+                    type="button"
+                    disabled={applyingId !== null}
+                    onClick={() => void handleDecision(activeSuggestion, 'accept')}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#157F5E] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#116B4F] disabled:opacity-50"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    {applyingId === activeSuggestion.id ? '应用中…' : '接受修改'}
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Main document surface */}
+        <div className="flex-1 overflow-y-auto px-8 py-8">
+          <div className="mx-auto max-w-[66ch]">
+            {activeDoc.kind === 'chapter' ? (
+              chapterDoc ? (
+                <div className="manuscript-editor">
+                  <EditorContent editor={editor} />
+                </div>
+              ) : (
+                <div className="py-16 text-center text-sm text-[#7B8798]">
+                  请从左侧选择一个章节开始写作。
+                </div>
+              )
+            ) : activeDoc.kind === 'outline' ? (
+              <article className="font-serif text-base leading-[1.9] text-[#18202C]">
+                <div className="mb-4 rounded-lg bg-[#F7F8FA] px-3.5 py-2 font-sans text-xs text-[#546175]">
+                  大纲由 Agent 协助维护，每次更新前自动保存快照，可在底部胶囊一键回滚。
+                </div>
+                <div className="whitespace-pre-wrap">
+                  {outline?.content || '（大纲尚为空）'}
+                </div>
+              </article>
+            ) : (
+              <article className="font-serif text-base leading-[1.9] text-[#18202C]">
+                <div className="mb-4 rounded-lg bg-[#F7F8FA] px-3.5 py-2 font-sans text-xs text-[#546175]">
+                  路径：<code className="font-mono">wiki/{activeWikiDoc?.path}</code>
+                </div>
+                <div className="whitespace-pre-wrap">
+                  {activeWikiDoc?.content || '（设定文档为空）'}
+                </div>
+              </article>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

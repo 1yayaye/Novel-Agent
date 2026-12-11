@@ -1,0 +1,25 @@
+{
+  "name": "novel-agent",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.21.0",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=11.0.0"
+  },
+  "scripts": {
+    "dev": "tauri dev",
+    "tauri": "tauri",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "vitest run",
+    "dev:sidecar": "pnpm --filter @novel-agent/sidecar dev",
+    "dev:web": "pnpm --filter @novel-agent/web dev",
+    "build": "pnpm -r --if-present build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/node": "^22.14.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}
