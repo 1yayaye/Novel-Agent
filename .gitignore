@@ -4,13 +4,14 @@ node_modules/
 # Build & packager output
 out/
 dist/
-dist-winui/
 release/
+src-tauri/target/
 *.exe
 *.zip
 
 # User data (never publish manuscripts, keys, or local caches)
 data/
+.novel/
 *.novelproj
 *.novelproj-*
 secrets/
@@ -36,8 +37,6 @@ skills-lock.json
 diagrams/
 .archify/
 scratch/
-src-winui/bin/
-src-winui/obj/
 
 # Logs & env
 *.log
