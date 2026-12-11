@@ -1,24 +1,36 @@
 import { useEffect, useRef, useState } from 'react';
 import * as Collapsible from '@radix-ui/react-collapsible';
+import { motion } from 'motion/react';
 import {
+  BookMarked,
   Brain,
+  Check,
   ChevronDown,
   FileDiff,
+  FilePlus2,
+  Library,
+  PenLine,
   Search,
   Send,
+  Sparkles,
   Square,
   Wrench,
 } from 'lucide-react';
 import type {
   ChapterSuggestion,
+  ChatMode,
   ModelProviderConfig,
   ToolCallRecord,
+  WikiDoc,
+  WriteContextOptions,
 } from '@novel-agent/protocol';
 
 export interface UiChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  mode?: ChatMode;
+  appended?: boolean;
   reasoning?: string;
   toolCalls?: ToolCallRecord[];
   suggestions?: ChapterSuggestion[];
@@ -30,10 +42,17 @@ export interface UiChatMessage {
 export interface ChatPaneProps {
   messages: UiChatMessage[];
   streaming: boolean;
+  chatMode: ChatMode;
+  writeContext: WriteContextOptions;
+  wikiDocs: WikiDoc[];
   activeChapterTitle: string | null;
+  hasActiveChapter: boolean;
   modelConfig: ModelProviderConfig;
+  onChatModeChange: (mode: ChatMode) => void;
+  onWriteContextChange: (next: WriteContextOptions) => void;
   onSend: (text: string) => Promise<void>;
   onAbort: () => void;
+  onAppendToChapter: (messageId: string, content: string) => Promise<void>;
   onJumpToSuggestion: (suggestion: ChapterSuggestion) => void;
   onOpenSettings: () => void;
 }
@@ -41,11 +60,27 @@ export interface ChatPaneProps {
 const TOOL_LABELS: Record<string, string> = {
   list_chapters: '查看章节目录',
   read_chapter: '读取章节正文',
+  create_chapter: '新建章节',
   search_book: '全文检索',
+  grep_book: '正则 / 文本搜索',
+  list_docs: '列出设定文档',
   propose_chapter_edit: '生成改稿建议',
   read_doc: '读取大纲 / 设定',
   write_doc: '更新大纲 / 设定',
+  patch_doc: '局部更新设定',
 };
+
+const MODE_SLIDER_SPRING = {
+  type: 'spring' as const,
+  stiffness: 460,
+  damping: 36,
+  mass: 0.75,
+};
+
+const CHAT_MODES: Array<{ value: ChatMode; label: string }> = [
+  { value: 'agent', label: 'Agent' },
+  { value: 'write', label: '写作' },
+];
 
 function ReasoningDisclosure({
   reasoning,
@@ -88,15 +123,18 @@ function ReasoningDisclosure({
 function ToolCallCard({ call }: { call: ToolCallRecord }) {
   const [open, setOpen] = useState(false);
   const label = TOOL_LABELS[call.toolName] ?? call.toolName;
-  const isSearch = call.toolName === 'search_book';
+  const isSearch =
+    call.toolName === 'search_book' || call.toolName === 'grep_book';
   const done = call.result !== undefined;
 
   const argsSummary = (() => {
     if (!call.args || typeof call.args !== 'object') return '';
     const record = call.args as Record<string, unknown>;
     if (typeof record.query === 'string') return `「${record.query}」`;
+    if (typeof record.pattern === 'string') return `/${record.pattern}/`;
     if (typeof record.chapterId === 'string') return record.chapterId;
     if (typeof record.path === 'string') return record.path;
+    if (typeof record.title === 'string') return record.title;
     return '';
   })();
 
@@ -169,14 +207,27 @@ function ToolCallCard({ call }: { call: ToolCallRecord }) {
 export function ChatPane({
   messages,
   streaming,
+  chatMode,
+  writeContext,
+  wikiDocs,
   activeChapterTitle,
+  hasActiveChapter,
   modelConfig,
+  onChatModeChange,
+  onWriteContextChange,
   onSend,
   onAbort,
+  onAppendToChapter,
   onJumpToSuggestion,
   onOpenSettings,
 }: ChatPaneProps) {
   const [draft, setDraft] = useState('');
+  const [wikiPickerOpen, setWikiPickerOpen] = useState(false);
+  const [appendingId, setAppendingId] = useState<string | null>(null);
+  const [appendErrorId, setAppendErrorId] = useState<{
+    id: string;
+    message: string;
+  } | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -197,6 +248,50 @@ export function ChatPane({
     }
   };
 
+  const handleAppend = async (msg: UiChatMessage) => {
+    if (!hasActiveChapter || appendingId || msg.appended) return;
+    setAppendingId(msg.id);
+    setAppendErrorId(null);
+    try {
+      await onAppendToChapter(msg.id, msg.content);
+    } catch (err) {
+      setAppendErrorId({
+        id: msg.id,
+        message: err instanceof Error ? err.message : '追加到正文失败，请重试。',
+      });
+    } finally {
+      setAppendingId(null);
+    }
+  };
+
+  const includeOutline = writeContext.includeOutline !== false;
+  const pinnedWikiPaths = writeContext.wikiPaths ?? [];
+
+  const toggleOutline = () => {
+    onWriteContextChange({
+      ...writeContext,
+      includeOutline: !includeOutline,
+    });
+  };
+
+  const toggleWikiPath = (wikiPath: string) => {
+    const exists = pinnedWikiPaths.includes(wikiPath);
+    const nextPaths = exists
+      ? pinnedWikiPaths.filter((p) => p !== wikiPath)
+      : [...pinnedWikiPaths, wikiPath];
+    onWriteContextChange({
+      ...writeContext,
+      wikiPaths: nextPaths.length > 0 ? nextPaths : undefined,
+    });
+  };
+
+  const clearPinnedWikis = () => {
+    onWriteContextChange({
+      ...writeContext,
+      wikiPaths: undefined,
+    });
+  };
+
   return (
     <section
       aria-label="Agent 协创对话"
@@ -205,9 +300,13 @@ export function ChatPane({
       <div className="flex-1 space-y-4 overflow-y-auto px-4 py-5">
         {messages.length === 0 ? (
           <div className="mx-auto mt-10 max-w-sm rounded-xl border border-dashed border-[#C5CEDC] bg-white p-5 text-center">
-            <p className="text-sm font-medium text-[#18202C]">开始与编辑助手协创</p>
+            <p className="text-sm font-medium text-[#18202C]">
+              {chatMode === 'write' ? '写作直出模式就绪' : '开始与编辑助手协创'}
+            </p>
             <p className="mt-1.5 text-xs leading-relaxed text-[#546175]">
-              你可以让助手润色段落、检索前文伏笔、检查人物设定或调整大纲。对正文的任何修改都会以内联建议呈现在右侧画布中，等待你确认。
+              {chatMode === 'write'
+                ? '单轮拼装大纲、设定与当前章上下文直接生成正文片段，完成后可一键追加到当前章节末尾。'
+                : '你可以让助手润色段落、检索前文伏笔、检查人物设定或调整大纲。对正文的任何修改都会以内联建议呈现在右侧画布中，等待你确认。'}
             </p>
           </div>
         ) : (
@@ -247,6 +346,55 @@ export function ChatPane({
                     <div className="text-xs text-[#7B8798]">正在生成回复…</div>
                   ) : null}
 
+                  {msg.mode === 'write' &&
+                    !msg.isStreaming &&
+                    msg.content.trim().length > 0 && (
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#EEF1F5] pt-2.5">
+                        <span className="text-[11px] text-[#7B8798]">
+                          {msg.appended
+                            ? '已追加到当前章节末尾'
+                            : hasActiveChapter
+                              ? '确认无误后可追加至当前章节'
+                              : '打开章节后可追加正文'}
+                        </span>
+
+                        <button
+                          type="button"
+                          disabled={
+                            !hasActiveChapter ||
+                            appendingId === msg.id ||
+                            msg.appended
+                          }
+                          onClick={() => void handleAppend(msg)}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed ${
+                            msg.appended
+                              ? 'border border-[#BFE6D6] bg-[#E6F5EF] text-[#157F5E]'
+                              : 'border border-[#DCE2EC] bg-[#F7F8FA] text-[#18202C] hover:border-[#2B5CE6] hover:bg-[#E8F0FE] hover:text-[#2B5CE6] disabled:opacity-45'
+                          }`}
+                        >
+                          {msg.appended ? (
+                            <>
+                              <Check className="h-3.5 w-3.5" />
+                              已追加到当前章
+                            </>
+                          ) : (
+                            <>
+                              <FilePlus2 className="h-3.5 w-3.5" />
+                              {appendingId === msg.id
+                                ? '追加中…'
+                                : '追加到当前章'}
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+
+                  {appendErrorId?.id === msg.id && (
+                    <div className="mt-2 rounded-lg bg-[#FCECEC] px-3 py-1.5 text-xs text-[#C23B3B]">
+                      {appendErrorId.message}
+                    </div>
+                  )}
+
                   {msg.suggestions && msg.suggestions.length > 0 && (
                     <div className="mt-3 space-y-1.5 border-t border-[#EEF1F5] pt-2.5">
                       {msg.suggestions.map((suggestion) => (
@@ -284,12 +432,46 @@ export function ChatPane({
       </div>
 
       <div className="border-t border-[#DCE2EC] bg-white p-3.5">
-        <div className="mb-2 flex items-center justify-between gap-2 text-[11px] text-[#546175]">
-          <span className="truncate">
-            {activeChapterTitle
-              ? `当前章节：${activeChapterTitle}`
-              : '未选中章节'}
-          </span>
+        {/* Dual-mode segmented switch + model badge */}
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div
+            role="radiogroup"
+            aria-label="对话模式"
+            className="inline-flex items-center rounded-lg border border-[#DCE2EC] bg-[#EEF1F5] p-0.5"
+          >
+            {CHAT_MODES.map((item) => {
+              const active = chatMode === item.value;
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => onChatModeChange(item.value)}
+                  className={`relative z-0 inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                    active
+                      ? 'text-[#18202C]'
+                      : 'text-[#546175] hover:text-[#18202C]'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="chat-mode-slider"
+                      transition={MODE_SLIDER_SPRING}
+                      className="absolute inset-0 -z-10 rounded-md border border-[#DCE2EC] bg-white"
+                    />
+                  )}
+                  {item.value === 'agent' ? (
+                    <Sparkles className="h-3 w-3 text-[#2B5CE6]" />
+                  ) : (
+                    <PenLine className="h-3 w-3 text-[#157F5E]" />
+                  )}
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
           <button
             type="button"
             onClick={onOpenSettings}
@@ -299,13 +481,112 @@ export function ChatPane({
           </button>
         </div>
 
+        {/* Lightweight write-mode context bar */}
+        {chatMode === 'write' && (
+          <div
+            aria-label="写作上下文设置"
+            className="mb-2 rounded-lg border border-[#DCE2EC] bg-[#F7F8FA] px-2.5 py-2 text-[11px]"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                aria-pressed={includeOutline}
+                onClick={toggleOutline}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium transition-colors ${
+                  includeOutline
+                    ? 'border-[#C6DAFF] bg-[#E8F0FE] text-[#2B5CE6]'
+                    : 'border-[#DCE2EC] bg-white text-[#7B8798] hover:text-[#18202C]'
+                }`}
+              >
+                <BookMarked className="h-3 w-3" />
+                <span>大纲：{includeOutline ? '开' : '关'}</span>
+              </button>
+
+              <button
+                type="button"
+                aria-expanded={wikiPickerOpen}
+                onClick={() => setWikiPickerOpen((prev) => !prev)}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium transition-colors ${
+                  pinnedWikiPaths.length > 0
+                    ? 'border-[#BFE6D6] bg-[#E6F5EF] text-[#157F5E]'
+                    : 'border-[#DCE2EC] bg-white text-[#546175] hover:text-[#18202C]'
+                }`}
+              >
+                <Library className="h-3 w-3" />
+                <span>
+                  {pinnedWikiPaths.length > 0
+                    ? `已钉选 ${pinnedWikiPaths.length} 项设定`
+                    : '设定：自动匹配当前章'}
+                </span>
+                {wikiDocs.length > 0 && (
+                  <ChevronDown
+                    className={`h-3 w-3 transition-transform duration-150 ${
+                      wikiPickerOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                )}
+              </button>
+            </div>
+
+            {wikiPickerOpen && (
+              <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-[#DCE2EC] pt-2">
+                <button
+                  type="button"
+                  onClick={clearPinnedWikis}
+                  className={`rounded-md px-2 py-0.5 transition-colors ${
+                    pinnedWikiPaths.length === 0
+                      ? 'bg-[#18202C] text-white'
+                      : 'bg-white text-[#546175] hover:bg-[#EEF1F5]'
+                  }`}
+                >
+                  自动匹配当前章
+                </button>
+                {wikiDocs.map((doc) => {
+                  const pinned = pinnedWikiPaths.includes(doc.path);
+                  return (
+                    <button
+                      key={doc.path}
+                      type="button"
+                      aria-pressed={pinned}
+                      onClick={() => toggleWikiPath(doc.path)}
+                      className={`rounded-md border px-2 py-0.5 transition-colors ${
+                        pinned
+                          ? 'border-[#157F5E] bg-[#E6F5EF] font-medium text-[#157F5E]'
+                          : 'border-[#DCE2EC] bg-white text-[#546175] hover:text-[#18202C]'
+                      }`}
+                    >
+                      {doc.title}
+                    </button>
+                  );
+                })}
+                {wikiDocs.length === 0 && (
+                  <span className="text-[#7B8798]">当前项目暂无设定卡</span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="mb-1.5 flex items-center justify-between text-[11px] text-[#546175]">
+          <span className="truncate">
+            {activeChapterTitle
+              ? `当前章节：${activeChapterTitle}`
+              : '未选中章节'}
+          </span>
+        </div>
+
         <div className="rounded-xl border border-[#DCE2EC] bg-[#F7F8FA] p-2 focus-within:border-[#2B5CE6] focus-within:bg-white">
           <textarea
+            aria-label="对话输入框"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={handleKeyDown}
             rows={3}
-            placeholder="输入写作指令，如「帮我润色第一段雨夜的氛围」或「更新大纲第二卷冲突」…"
+            placeholder={
+              chatMode === 'write'
+                ? '输入本段写作指引，如「续写林砚推开木门后的场景，约 600 字」…'
+                : '输入写作指令，如「帮我润色第一段雨夜的氛围」或「更新大纲第二卷冲突」…'
+            }
             className="w-full resize-none bg-transparent px-1.5 py-1 text-sm text-[#18202C] placeholder:text-[#7B8798] focus:outline-none"
           />
 

@@ -4,7 +4,10 @@ import {
   AuditEntrySchema,
   ChapterDocSchema,
   ChapterSuggestionSchema,
+  ChatModeSchema,
   ChatRequestSchema,
+  CreateChapterRequestSchema,
+  DocEntrySchema,
   HealthResponseSchema,
   ModelProviderConfigSchema,
   OutlineDocSchema,
@@ -15,6 +18,7 @@ import {
   SseEventSchema,
   UndoResultSchema,
   WikiDocSchema,
+  WriteContextOptionsSchema,
   encodeSseEvent,
   parseSseEvent,
   type SseEvent,
@@ -118,6 +122,39 @@ describe('project & snapshot schemas', () => {
       }).restoredContent,
     ).toBe('# 旧大纲');
   });
+
+  it('validates DocEntry and CreateChapterRequest', () => {
+    for (const kind of ['outline', 'wiki', 'rules'] as const) {
+      expect(
+        DocEntrySchema.parse({
+          path: kind === 'outline' ? 'outline.md' : `${kind}/doc.md`,
+          title: '文档标题',
+          wordCount: 512,
+          kind,
+        }).kind,
+      ).toBe(kind);
+    }
+
+    expect(
+      DocEntrySchema.safeParse({
+        path: 'chapters/001.md',
+        title: '非法类型',
+        wordCount: 100,
+        kind: 'chapter',
+      }).success,
+    ).toBe(false);
+
+    expect(CreateChapterRequestSchema.parse({ title: '第十一回' })).toEqual({
+      title: '第十一回',
+    });
+    expect(
+      CreateChapterRequestSchema.parse({ title: '第十一回', content: '正文内容' }),
+    ).toEqual({
+      title: '第十一回',
+      content: '正文内容',
+    });
+    expect(CreateChapterRequestSchema.safeParse({ title: '' }).success).toBe(false);
+  });
 });
 
 describe('suggestion schemas', () => {
@@ -168,6 +205,33 @@ describe('model, chat, audit & SSE event schemas', () => {
       modelConfig: { provider: 'anthropic', model: 'claude-sonnet-4-5' },
     });
     expect(request.messages).toHaveLength(1);
+    expect(request.mode).toBe('agent');
+
+    expect(ChatModeSchema.parse('write')).toBe('write');
+    expect(ChatModeSchema.safeParse('invalid').success).toBe(false);
+
+    const writeRequest = ChatRequestSchema.parse({
+      sessionId: 'sess-2',
+      messages: [{ id: 'm2', role: 'user', content: '续写下一段' }],
+      activeChapterId: '002-chapter',
+      modelConfig: { provider: 'google', model: 'gemini-2.5-pro' },
+      mode: 'write',
+      writeContext: {
+        includeOutline: true,
+        wikiPaths: ['wiki/characters/liu-bei.md'],
+        includePrevChapterTail: true,
+        maxChapterChars: 8000,
+      },
+    });
+    expect(writeRequest.mode).toBe('write');
+    expect(writeRequest.writeContext?.maxChapterChars).toBe(8000);
+
+    expect(
+      WriteContextOptionsSchema.safeParse({ maxChapterChars: 0 }).success,
+    ).toBe(false);
+    expect(
+      WriteContextOptionsSchema.safeParse({ maxChapterChars: 12.5 }).success,
+    ).toBe(false);
   });
 
   it('validates all SseEvent variants and round-trips encode/parse', () => {
@@ -210,6 +274,17 @@ describe('model, chat, audit & SSE event schemas', () => {
         targetPath: 'outline.md',
         snapshotId: 'snap-1',
         summary: '补充第三章伏笔',
+      },
+      {
+        type: 'chapter-created',
+        chapter: {
+          id: '011-chapter',
+          title: '第十一回 新章',
+          filename: '011-chapter.md',
+          order: 11,
+          wordCount: 0,
+          updatedAt: NOW,
+        },
       },
       { type: 'audit-entry', entry: auditEntry },
       {

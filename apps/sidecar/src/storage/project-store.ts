@@ -6,6 +6,7 @@ import {
   ChapterDocSchema,
   ChapterMetaSchema,
   ChapterSuggestionSchema,
+  DocEntrySchema,
   OutlineDocSchema,
   ProjectInfoSchema,
   UndoResultSchema,
@@ -16,6 +17,8 @@ import {
   type ChapterMeta,
   type ChapterSuggestion,
   type ChatMessage,
+  type CreateChapterRequest,
+  type DocEntry,
   type OutlineDoc,
   type ProjectInfo,
   type UndoResult,
@@ -45,6 +48,40 @@ export class ConflictError extends Error {
     super(message);
     this.name = 'ConflictError';
   }
+}
+
+export class InvalidPatternError extends Error {
+  readonly statusCode = 400;
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidPatternError';
+  }
+}
+
+export type GrepScope = 'all' | 'chapters' | 'wiki' | 'outline';
+
+export interface GrepBookOptions {
+  pattern: string;
+  isRegex?: boolean;
+  scope?: GrepScope;
+  contextLines?: number;
+  maxMatches?: number;
+}
+
+export interface GrepMatch {
+  filePath: string;
+  lineNumber: number;
+  line: string;
+  before: string[];
+  after: string[];
+}
+
+export interface GrepBookResult {
+  pattern: string;
+  scope: GrepScope;
+  matches: GrepMatch[];
+  totalMatches: number;
+  truncated: boolean;
 }
 
 const SAFE_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
@@ -193,6 +230,131 @@ export class ProjectStore {
     return ChapterDocSchema.parse({ meta: updatedMeta, content });
   }
 
+  /**
+   * Creates a new chapter file (`chapters/NNN-chapter.md`), updates `novel.json`,
+   * and indexes it into FTS5.
+   */
+  createChapter(req: CreateChapterRequest): ChapterDoc {
+    const title = req.title.trim();
+    if (!title) {
+      throw new InvalidPatternError('Chapter title must not be empty.');
+    }
+
+    const existingNums = this.manifest.chapters
+      .map((c) => {
+        const m = c.id.match(/^(\d+)-/);
+        return m?.[1] ? Number.parseInt(m[1], 10) : 0;
+      })
+      .filter((n) => Number.isFinite(n));
+    let nextNum = Math.max(this.manifest.chapters.length, ...existingNums) + 1;
+
+    let id = '';
+    let filename = '';
+    let fullPath = '';
+    while (true) {
+      const padded = String(nextNum).padStart(3, '0');
+      id = `${padded}-chapter`;
+      filename = `${id}.md`;
+      fullPath = this.resolveSafePath(path.posix.join('chapters', filename));
+      const idTaken = this.manifest.chapters.some((c) => c.id === id || c.filename === filename);
+      if (!idTaken && !fs.existsSync(fullPath)) {
+        break;
+      }
+      nextNum += 1;
+    }
+
+    const content = req.content !== undefined ? req.content : `# ${title}\n\n`;
+    fs.writeFileSync(fullPath, content, 'utf8');
+
+    const now = new Date().toISOString();
+    const nextOrder =
+      this.manifest.chapters.length > 0
+        ? Math.max(...this.manifest.chapters.map((c) => c.order)) + 1
+        : 0;
+    const meta: ChapterMeta = ChapterMetaSchema.parse({
+      id,
+      title,
+      filename,
+      order: nextOrder,
+      wordCount: countNovelWords(content),
+      updatedAt: now,
+    });
+
+    this.manifest.chapters.push(meta);
+    this.manifest.updatedAt = now;
+    this.persistManifest();
+
+    this.indexDb.upsertDocument({
+      docId: `chapter:${meta.id}`,
+      docType: 'chapter',
+      path: path.posix.join('chapters', meta.filename),
+      title: meta.title,
+      content,
+      updatedAt: now,
+    });
+
+    return ChapterDocSchema.parse({ meta, content });
+  }
+
+  /**
+   * Returns project-level `RULES.md` contents if present and non-empty, or null.
+   */
+  getRules(): string | null {
+    const rulesPath = this.resolveSafePath('RULES.md');
+    if (!fs.existsSync(rulesPath)) {
+      return null;
+    }
+    const content = fs.readFileSync(rulesPath, 'utf8').trim();
+    return content.length > 0 ? content : null;
+  }
+
+  /**
+   * Lists non-chapter project documents: `outline.md`, `RULES.md` (if present), and `wiki/*.md`.
+   * Paths are project-relative so callers can pass them directly to read_doc / patch_doc / write_doc.
+   */
+  listDocs(): DocEntry[] {
+    const entries: DocEntry[] = [];
+
+    const outlinePath = this.resolveSafePath('outline.md');
+    if (fs.existsSync(outlinePath)) {
+      const content = fs.readFileSync(outlinePath, 'utf8');
+      entries.push(
+        DocEntrySchema.parse({
+          path: 'outline.md',
+          title: extractMarkdownTitle(content, '全书大纲'),
+          wordCount: countNovelWords(content),
+          kind: 'outline',
+        }),
+      );
+    }
+
+    const rulesPath = this.resolveSafePath('RULES.md');
+    if (fs.existsSync(rulesPath)) {
+      const content = fs.readFileSync(rulesPath, 'utf8');
+      entries.push(
+        DocEntrySchema.parse({
+          path: 'RULES.md',
+          title: extractMarkdownTitle(content, 'RULES'),
+          wordCount: countNovelWords(content),
+          kind: 'rules',
+        }),
+      );
+    }
+
+    for (const wiki of this.listWiki()) {
+      entries.push(
+        DocEntrySchema.parse({
+          path: path.posix.join('wiki', wiki.path),
+          title: wiki.title,
+          wordCount: countNovelWords(wiki.content),
+          kind: 'wiki',
+        }),
+      );
+    }
+
+    return entries;
+  }
+
   getOutline(): OutlineDoc {
     const outlinePath = this.resolveSafePath('outline.md');
     if (!fs.existsSync(outlinePath)) {
@@ -247,14 +409,14 @@ export class ProjectStore {
   }
 
   /**
-   * Read an outline or wiki document (relative to project root, e.g. `outline.md` or `wiki/characters/hero.md`).
+   * Read an outline, rules, or wiki document (relative to project root, e.g. `outline.md`, `RULES.md`, or `wiki/characters/hero.md`).
    * Rejects path traversal and internal `.novel/` access.
    */
   readDoc(targetPath: string): { path: string; content: string; updatedAt: string } {
     const normalized = normalizeRelativeDocPath(targetPath);
     if (!isAllowedAgentDocPath(normalized)) {
       throw new PathSecurityError(
-        `Access denied for read_doc path "${targetPath}". Only outline.md and wiki/**/*.md are readable via read_doc.`,
+        `Access denied for read_doc path "${targetPath}". Only outline.md, RULES.md, and wiki/**/*.md are readable via read_doc.`,
       );
     }
     const fullPath = this.resolveSafePath(normalized);
@@ -271,14 +433,19 @@ export class ProjectStore {
   }
 
   /**
-   * Agent direct-write boundary: strictly restricted to `outline.md` and `wiki/` Markdown files.
+   * Agent direct-write boundary: strictly restricted to `outline.md`, `RULES.md`, and `wiki/` Markdown files.
    * Captures a pre-write snapshot in `.novel/snapshots/` before modifying disk.
    */
-  writeDoc(targetPath: string, content: string, summary?: string): WriteDocResult {
+  writeDoc(
+    targetPath: string,
+    content: string,
+    summary?: string,
+    reason = 'agent:write_doc',
+  ): WriteDocResult {
     const normalized = normalizeRelativeDocPath(targetPath);
     if (!isAllowedAgentDocPath(normalized)) {
       throw new PathSecurityError(
-        `Write denied for "${targetPath}". Agent write_doc is strictly restricted to outline.md and wiki/**/*.md.`,
+        `Write denied for "${targetPath}". Agent write_doc is strictly restricted to outline.md, RULES.md, and wiki/**/*.md.`,
       );
     }
 
@@ -294,7 +461,7 @@ export class ProjectStore {
       createdAt: now,
       existed,
       previousContent,
-      reason: 'agent:write_doc',
+      reason,
       summary,
     });
 
@@ -314,6 +481,139 @@ export class ProjectStore {
       snapshotId,
       updatedAt: now,
       summary,
+    };
+  }
+
+  /**
+   * Targeted exact-match patch for `outline.md`, `RULES.md`, and `wiki/` Markdown files.
+   * Rejects missing or ambiguous (`>1` occurrences) `oldText` without modifying disk.
+   * Captures a pre-write snapshot via `writeDoc` before applying.
+   */
+  patchDoc(
+    targetPath: string,
+    oldText: string,
+    newText: string,
+    summary?: string,
+  ): WriteDocResult {
+    const normalized = normalizeRelativeDocPath(targetPath);
+    if (!isAllowedAgentDocPath(normalized)) {
+      throw new PathSecurityError(
+        `Patch denied for "${targetPath}". Agent patch_doc is strictly restricted to outline.md, RULES.md, and wiki/**/*.md.`,
+      );
+    }
+    if (oldText.length === 0) {
+      throw new ConflictError('patch_doc requires a non-empty oldText.');
+    }
+
+    const fullPath = this.resolveSafePath(normalized);
+    if (!fs.existsSync(fullPath)) {
+      throw new NotFoundError(`Document not found: ${normalized}`);
+    }
+
+    const currentContent = fs.readFileSync(fullPath, 'utf8');
+    const firstIndex = currentContent.indexOf(oldText);
+    if (firstIndex === -1) {
+      throw new ConflictError(`oldText not found in ${normalized}.`);
+    }
+    const secondIndex = currentContent.indexOf(oldText, firstIndex + 1);
+    if (secondIndex !== -1) {
+      throw new ConflictError(
+        `oldText matches multiple locations in ${normalized}; provide more surrounding context to disambiguate.`,
+      );
+    }
+
+    const nextContent =
+      currentContent.slice(0, firstIndex) +
+      newText +
+      currentContent.slice(firstIndex + oldText.length);
+
+    return this.writeDoc(normalized, nextContent, summary, 'agent:patch_doc');
+  }
+
+  /**
+   * Pure-Node line-oriented text/regex search over allowed project Markdown files.
+   * Strictly excludes `.novel/` and verifies every path inside project root.
+   */
+  grepBook(options: GrepBookOptions): GrepBookResult {
+    if (!options.pattern || options.pattern.length === 0) {
+      throw new InvalidPatternError('grep_book pattern must not be empty.');
+    }
+
+    const scope: GrepScope = options.scope ?? 'all';
+    const contextLines = Math.max(0, Math.min(3, Math.floor(options.contextLines ?? 0)));
+    const maxMatches = Math.max(1, Math.min(50, Math.floor(options.maxMatches ?? 30)));
+
+    let matcher: (line: string) => boolean;
+    if (options.isRegex) {
+      let regex: RegExp;
+      try {
+        regex = new RegExp(options.pattern, 'u');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new InvalidPatternError(`Invalid regular expression "${options.pattern}": ${msg}`);
+      }
+      matcher = (line) => regex.test(line);
+    } else {
+      const needle = options.pattern;
+      matcher = (line) => line.includes(needle);
+    }
+
+    const targetRelPaths: string[] = [];
+    if (scope === 'all' || scope === 'chapters') {
+      for (const meta of this.listChapters()) {
+        targetRelPaths.push(path.posix.join('chapters', meta.filename));
+      }
+    }
+    if (scope === 'all' || scope === 'outline') {
+      targetRelPaths.push('outline.md');
+    }
+    if (scope === 'all' || scope === 'wiki') {
+      for (const wiki of this.listWiki()) {
+        targetRelPaths.push(path.posix.join('wiki', wiki.path));
+      }
+    }
+    if (scope === 'all') {
+      const rulesFull = this.resolveSafePath('RULES.md');
+      if (fs.existsSync(rulesFull)) {
+        targetRelPaths.push('RULES.md');
+      }
+    }
+
+    const matches: GrepMatch[] = [];
+    let totalMatches = 0;
+
+    for (const relPath of targetRelPaths) {
+      const fullPath = this.resolveSafePath(relPath);
+      if (!fs.existsSync(fullPath)) {
+        continue;
+      }
+      const lines = fs.readFileSync(fullPath, 'utf8').split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]!;
+        if (!matcher(line)) {
+          continue;
+        }
+        totalMatches += 1;
+        if (matches.length < maxMatches) {
+          const beforeStart = Math.max(0, i - contextLines);
+          const afterEnd = Math.min(lines.length, i + 1 + contextLines);
+          matches.push({
+            filePath: relPath,
+            lineNumber: i + 1,
+            line,
+            before: contextLines > 0 ? lines.slice(beforeStart, i) : [],
+            after: contextLines > 0 ? lines.slice(i + 1, afterEnd) : [],
+          });
+        }
+      }
+    }
+
+    return {
+      pattern: options.pattern,
+      scope,
+      matches,
+      totalMatches,
+      truncated: totalMatches > matches.length,
     };
   }
 
@@ -479,6 +779,20 @@ export class ProjectStore {
       updatedAt: outline.updatedAt,
     });
 
+    const rulesPath = this.resolveSafePath('RULES.md');
+    if (fs.existsSync(rulesPath)) {
+      const rulesContent = fs.readFileSync(rulesPath, 'utf8');
+      const rulesStat = fs.statSync(rulesPath);
+      docs.push({
+        docId: 'rules',
+        docType: 'rules',
+        path: 'RULES.md',
+        title: extractMarkdownTitle(rulesContent, 'RULES'),
+        content: rulesContent,
+        updatedAt: rulesStat.mtime.toISOString(),
+      });
+    }
+
     for (const wiki of this.listWiki()) {
       docs.push({
         docId: `wiki:${wiki.path}`,
@@ -547,6 +861,18 @@ export class ProjectStore {
       return;
     }
 
+    if (normalizedPath === 'RULES.md') {
+      this.indexDb.upsertDocument({
+        docId: 'rules',
+        docType: 'rules',
+        path: 'RULES.md',
+        title: extractMarkdownTitle(content, 'RULES'),
+        content,
+        updatedAt,
+      });
+      return;
+    }
+
     if (normalizedPath.startsWith('wiki/')) {
       const wikiRel = normalizedPath.slice('wiki/'.length);
       this.indexDb.upsertDocument({
@@ -606,7 +932,7 @@ function normalizeRelativeDocPath(rawPath: string): string {
 }
 
 function isAllowedAgentDocPath(normalizedPosixPath: string): boolean {
-  if (normalizedPosixPath === 'outline.md') {
+  if (normalizedPosixPath === 'outline.md' || normalizedPosixPath === 'RULES.md') {
     return true;
   }
   if (!normalizedPosixPath.startsWith('wiki/') || !normalizedPosixPath.endsWith('.md')) {
@@ -620,6 +946,9 @@ function isAllowedAgentDocPath(normalizedPosixPath: string): boolean {
 function docIdForPath(normalizedPosixPath: string): string {
   if (normalizedPosixPath === 'outline.md') {
     return 'outline';
+  }
+  if (normalizedPosixPath === 'RULES.md') {
+    return 'rules';
   }
   return `wiki:${normalizedPosixPath.slice('wiki/'.length)}`;
 }

@@ -7,9 +7,11 @@ import {
   type ChatMessage,
 } from '@novel-agent/protocol';
 
+export type IndexedDocType = 'chapter' | 'outline' | 'wiki' | 'rules';
+
 export interface IndexedDocument {
   docId: string;
-  docType: 'chapter' | 'outline' | 'wiki';
+  docType: IndexedDocType;
   path: string;
   title: string;
   content: string;
@@ -18,7 +20,7 @@ export interface IndexedDocument {
 
 export interface SearchHit {
   docId: string;
-  docType: 'chapter' | 'outline' | 'wiki';
+  docType: IndexedDocType;
   path: string;
   title: string;
   snippet: string;
@@ -187,7 +189,7 @@ export class IndexDb {
         )
         .all(escapedPhrase, clampedLimit) as Array<{
         docId: string;
-        docType: 'chapter' | 'outline' | 'wiki';
+        docType: IndexedDocType;
         path: string;
         title: string;
         contentSnippet: string | null;
@@ -213,7 +215,7 @@ export class IndexDb {
       )
       .all(likePattern, likePattern, clampedLimit) as Array<{
       docId: string;
-      docType: 'chapter' | 'outline' | 'wiki';
+      docType: IndexedDocType;
       path: string;
       title: string;
       content: string;

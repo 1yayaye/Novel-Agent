@@ -4,6 +4,7 @@ import {
   ModelProviderTypeSchema,
   TokenUsageSchema,
 } from './model.js';
+import { ChapterMetaSchema } from './project.js';
 import { ChapterSuggestionSchema } from './suggestion.js';
 
 export const ChatRoleSchema = z.enum(['system', 'user', 'assistant', 'tool']);
@@ -40,11 +41,26 @@ export const AuditEntrySchema = z.object({
 });
 export type AuditEntry = z.infer<typeof AuditEntrySchema>;
 
+export const ChatModeSchema = z.enum(['agent', 'write']);
+export type ChatMode = z.infer<typeof ChatModeSchema>;
+
+export const WriteContextOptionsSchema = z.object({
+  includeOutline: z.boolean().optional(),
+  /** Explicit wiki paths to include; omitted lets the backend auto-match for the active chapter. */
+  wikiPaths: z.array(z.string().min(1)).optional(),
+  includePrevChapterTail: z.boolean().optional(),
+  /** Positive integer character cap for chapter context; omitted uses backend default. */
+  maxChapterChars: z.number().int().positive().optional(),
+});
+export type WriteContextOptions = z.infer<typeof WriteContextOptionsSchema>;
+
 export const ChatRequestSchema = z.object({
   sessionId: z.string().min(1),
   messages: z.array(ChatMessageSchema).min(1),
   activeChapterId: z.string().min(1).optional(),
   modelConfig: ModelProviderConfigSchema,
+  mode: ChatModeSchema.default('agent'),
+  writeContext: WriteContextOptionsSchema.optional(),
 });
 export type ChatRequest = z.infer<typeof ChatRequestSchema>;
 
@@ -79,6 +95,10 @@ export const SseEventSchema = z.discriminatedUnion('type', [
     targetPath: z.string().min(1),
     snapshotId: z.string().min(1),
     summary: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal('chapter-created'),
+    chapter: ChapterMetaSchema,
   }),
   z.object({
     type: z.literal('audit-entry'),

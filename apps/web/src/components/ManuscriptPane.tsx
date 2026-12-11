@@ -12,6 +12,7 @@ import {
   Library,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
   Save,
   X,
 } from 'lucide-react';
@@ -20,6 +21,7 @@ import type {
   ChapterDoc,
   ChapterMeta,
   ChapterSuggestion,
+  CreateChapterRequest,
   OutlineDoc,
   WikiDoc,
 } from '@novel-agent/protocol';
@@ -51,6 +53,7 @@ export interface ManuscriptPaneProps {
   onSelectSuggestion: (suggestionId: string | null) => void;
   onSaveChapter: (chapterId: string, content: string) => Promise<void>;
   onApplySuggestion: (req: ApplySuggestionRequest) => Promise<void>;
+  onCreateChapter?: (req: CreateChapterRequest) => Promise<void>;
 }
 
 const REVIEW_SPRING = {
@@ -73,12 +76,19 @@ export function ManuscriptPane({
   onSelectSuggestion,
   onSaveChapter,
   onApplySuggestion,
+  onCreateChapter,
 }: ManuscriptPaneProps) {
   const [railOpen, setRailOpen] = useState(true);
   const [dirty, setDirty] = useState(false);
   const [liveWordCount, setLiveWordCount] = useState(0);
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
+  const [creatingChapter, setCreatingChapter] = useState(false);
+  const [newChapterTitle, setNewChapterTitle] = useState('');
+  const [submittingChapter, setSubmittingChapter] = useState(false);
+  const [createChapterError, setCreateChapterError] = useState<string | null>(
+    null,
+  );
   const syncingRef = useRef(false);
   const loadedSignatureRef = useRef<string>('');
 
@@ -167,6 +177,25 @@ export function ManuscriptPane({
     setDirty(false);
   };
 
+  const handleCreateChapterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = newChapterTitle.trim();
+    if (!title || !onCreateChapter || submittingChapter) return;
+    setSubmittingChapter(true);
+    setCreateChapterError(null);
+    try {
+      await onCreateChapter({ title });
+      setNewChapterTitle('');
+      setCreatingChapter(false);
+    } catch (err) {
+      setCreateChapterError(
+        err instanceof Error ? err.message : '新建章节失败，请重试。',
+      );
+    } finally {
+      setSubmittingChapter(false);
+    }
+  };
+
   const handleDecision = async (
     suggestion: ChapterSuggestion,
     decision: 'accept' | 'reject',
@@ -223,9 +252,73 @@ export function ManuscriptPane({
           </div>
 
           <div className="flex-1 overflow-y-auto p-2">
-            <div className="px-2 py-1 text-[11px] font-medium text-[#7B8798]">
-              正文卷章
+            <div className="flex items-center justify-between px-2 py-1">
+              <span className="text-[11px] font-medium text-[#7B8798]">
+                正文卷章
+              </span>
+              {onCreateChapter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatingChapter((prev) => !prev);
+                    setCreateChapterError(null);
+                  }}
+                  className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-medium text-[#2B5CE6] transition-colors hover:bg-[#E8F0FE]"
+                >
+                  <Plus className="h-3 w-3" />
+                  新建章节
+                </button>
+              )}
             </div>
+
+            {creatingChapter && onCreateChapter && (
+              <form
+                onSubmit={(e) => void handleCreateChapterSubmit(e)}
+                className="mb-2 space-y-1.5 rounded-lg border border-[#DCE2EC] bg-white p-2"
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  value={newChapterTitle}
+                  onChange={(e) => setNewChapterTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setCreatingChapter(false);
+                      setNewChapterTitle('');
+                      setCreateChapterError(null);
+                    }
+                  }}
+                  placeholder="输入章节标题…"
+                  aria-label="新章节标题"
+                  className="w-full rounded border border-[#DCE2EC] bg-[#F7F8FA] px-2 py-1 text-xs text-[#18202C] placeholder:text-[#7B8798] focus:border-[#2B5CE6] focus:bg-white focus:outline-none"
+                />
+                {createChapterError && (
+                  <p className="text-[11px] text-[#C23B3B]">
+                    {createChapterError}
+                  </p>
+                )}
+                <div className="flex items-center justify-end gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreatingChapter(false);
+                      setNewChapterTitle('');
+                      setCreateChapterError(null);
+                    }}
+                    className="rounded px-2 py-0.5 text-[11px] text-[#546175] transition-colors hover:bg-[#EEF1F5]"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!newChapterTitle.trim() || submittingChapter}
+                    className="rounded bg-[#2B5CE6] px-2 py-0.5 text-[11px] font-medium text-white transition-colors hover:bg-[#214BC4] disabled:opacity-45"
+                  >
+                    {submittingChapter ? '创建中…' : '创建'}
+                  </button>
+                </div>
+              </form>
+            )}
             <ul className="space-y-0.5">
               {chapters.map((ch) => {
                 const isActive =

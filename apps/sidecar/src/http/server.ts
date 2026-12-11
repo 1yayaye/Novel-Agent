@@ -5,6 +5,7 @@ import { z } from 'zod';
 import {
   ApplySuggestionRequestSchema,
   ChatRequestSchema,
+  CreateChapterRequestSchema,
   HealthResponseSchema,
   encodeSseEvent,
   type SseEvent,
@@ -13,6 +14,7 @@ import { ChatEngine } from '../agent/chat-engine.js';
 import type { ModelResolver } from '../agent/model-factory.js';
 import {
   ConflictError,
+  InvalidPatternError,
   NotFoundError,
   PathSecurityError,
   ProjectStore,
@@ -49,6 +51,7 @@ export interface SidecarServerOptions {
   token: string;
   port?: number;
   modelResolver?: ModelResolver;
+  maxToolOutputChars?: number;
 }
 
 export interface RunningSidecarServer {
@@ -72,7 +75,10 @@ export async function startSidecarServer(
 
   const expectedTokenBuf = Buffer.from(options.token, 'utf8');
   const startedAt = Date.now();
-  const chatEngine = new ChatEngine({ modelResolver: options.modelResolver });
+  const chatEngine = new ChatEngine({
+    modelResolver: options.modelResolver,
+    maxToolOutputChars: options.maxToolOutputChars,
+  });
   let projectStore: ProjectStore | null = null;
 
   const requireStore = (): ProjectStore => {
@@ -138,11 +144,20 @@ export async function startSidecarServer(
       return;
     }
 
-    // GET /chapters
-    if (method === 'GET' && pathname === '/chapters') {
-      const store = requireStore();
-      sendJson(res, 200, store.listChapters());
-      return;
+    // GET /chapters | POST /chapters
+    if (pathname === '/chapters') {
+      if (method === 'GET') {
+        const store = requireStore();
+        sendJson(res, 200, store.listChapters());
+        return;
+      }
+      if (method === 'POST') {
+        const store = requireStore();
+        const body = CreateChapterRequestSchema.parse(await readJsonBody(req));
+        const created = store.createChapter(body);
+        sendJson(res, 201, created);
+        return;
+      }
     }
 
     // GET /chapters/:id | PUT /chapters/:id
@@ -372,6 +387,7 @@ function sendError(res: ServerResponse, err: unknown): void {
     err instanceof PathSecurityError ||
     err instanceof NotFoundError ||
     err instanceof ConflictError ||
+    err instanceof InvalidPatternError ||
     err instanceof HttpError
   ) {
     sendJson(res, err.statusCode, { error: err.message });

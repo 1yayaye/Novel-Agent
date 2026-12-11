@@ -44,6 +44,23 @@ export const WikiDocSchema = z.object({
 });
 export type WikiDoc = z.infer<typeof WikiDocSchema>;
 
+export const DocKindSchema = z.enum(['outline', 'wiki', 'rules']);
+export type DocKind = z.infer<typeof DocKindSchema>;
+
+export const DocEntrySchema = z.object({
+  path: z.string().min(1),
+  title: z.string().min(1),
+  wordCount: z.number().int().nonnegative(),
+  kind: DocKindSchema,
+});
+export type DocEntry = z.infer<typeof DocEntrySchema>;
+
+export const CreateChapterRequestSchema = z.object({
+  title: z.string().min(1),
+  content: z.string().optional(),
+});
+export type CreateChapterRequest = z.infer<typeof CreateChapterRequestSchema>;
+
 export const SnapshotEntrySchema = z.object({
   id: z.string().min(1),
   /** Project-relative path snapshotted before an Agent direct write (e.g. "outline.md"). */

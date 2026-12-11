@@ -695,4 +695,596 @@ describe('@novel-agent/sidecar', () => {
     ]);
     expect(toolResults.every((r) => !r.isError)).toBe(true);
   });
+
+  it('supports POST /chapters and Agent create_chapter tool emitting chapter-created SSE', async () => {
+    const projectDir = createTempDir();
+    cleanupDirs.push(projectDir);
+
+    let step = 0;
+    const mockModel = new MockLanguageModelV1({
+      doStream: async () => {
+        step += 1;
+        if (step === 1) {
+          return {
+            stream: simulateReadableStream({
+              chunks: [
+                {
+                  type: 'tool-call',
+                  toolCallType: 'function',
+                  toolCallId: 'call-create-ch',
+                  toolName: 'create_chapter',
+                  args: JSON.stringify({
+                    title: '第三章 暗潮涌动',
+                    content: '# 第三章 暗潮涌动\n\n夜雨落满青石巷。\n',
+                  }),
+                },
+                {
+                  type: 'finish',
+                  finishReason: 'tool-calls',
+                  usage: { promptTokens: 40, completionTokens: 25 },
+                },
+              ],
+            }),
+            rawCall: { rawPrompt: null, rawSettings: {} },
+          };
+        }
+        return {
+          stream: simulateReadableStream({
+            chunks: [
+              { type: 'text-delta', textDelta: '已为你新建第三章。' },
+              {
+                type: 'finish',
+                finishReason: 'stop',
+                usage: { promptTokens: 60, completionTokens: 12 },
+              },
+            ],
+          }),
+          rawCall: { rawPrompt: null, rawSettings: {} },
+        };
+      },
+    });
+
+    const srv = await bootServer(mockModel);
+    await fetch(`${srv.baseUrl}/project/open`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ path: projectDir }),
+    });
+
+    // HTTP POST /chapters creates 002-chapter.md
+    const createRes = await fetch(`${srv.baseUrl}/chapters`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ title: '第二章 剑鸣青云', content: '# 第二章 剑鸣青云\n\n晨光破晓。\n' }),
+    });
+    expect(createRes.status).toBe(201);
+    const createdDoc = ChapterDocSchema.parse(await createRes.json());
+    expect(createdDoc.meta.id).toBe('002-chapter');
+    expect(createdDoc.meta.filename).toBe('002-chapter.md');
+    expect(fs.existsSync(path.join(projectDir, 'chapters', '002-chapter.md'))).toBe(true);
+    expect(srv.getProjectStore()!.searchBook('剑鸣青云').length).toBeGreaterThanOrEqual(1);
+
+    // Agent create_chapter tool creates 003-chapter.md and emits chapter-created SSE
+    const chatRes = await fetch(`${srv.baseUrl}/chat`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        sessionId: 'sess-create-ch',
+        mode: 'agent',
+        messages: [{ id: 'm1', role: 'user', content: '新建第三章' }],
+        modelConfig: { provider: 'openai-compatible', model: 'mock-gpt' },
+      }),
+    });
+    expect(chatRes.status).toBe(200);
+    const events = parseSseBody(await chatRes.text());
+    const chCreatedEvt = events.find((e) => e.type === 'chapter-created');
+    expect(chCreatedEvt).toBeDefined();
+    if (!chCreatedEvt || chCreatedEvt.type !== 'chapter-created') {
+      throw new Error('Expected chapter-created SSE event');
+    }
+    expect(chCreatedEvt.chapter.id).toBe('003-chapter');
+    expect(chCreatedEvt.chapter.title).toBe('第三章 暗潮涌动');
+    expect(fs.existsSync(path.join(projectDir, 'chapters', '003-chapter.md'))).toBe(true);
+    expect(srv.getProjectStore()!.searchBook('暗潮涌动').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('supports grep_book (literal/regex/scope/excludes .novel), list_docs, patch_doc (with snapshot+undo & guards), and RULES.md injection', async () => {
+    const projectDir = createTempDir();
+    cleanupDirs.push(projectDir);
+
+    let capturedAgentSystem = '';
+    let step = 0;
+    const mockModel = new MockLanguageModelV1({
+      doStream: async (options) => {
+        step += 1;
+        const sysMsg = options.prompt.find((p) => p.role === 'system');
+        if (sysMsg && typeof sysMsg.content === 'string') {
+          capturedAgentSystem = sysMsg.content;
+        }
+        if (step === 1) {
+          return {
+            stream: simulateReadableStream({
+              chunks: [
+                {
+                  type: 'tool-call',
+                  toolCallType: 'function',
+                  toolCallId: 'call-list-docs',
+                  toolName: 'list_docs',
+                  args: JSON.stringify({}),
+                },
+                {
+                  type: 'tool-call',
+                  toolCallType: 'function',
+                  toolCallId: 'call-grep-ok',
+                  toolName: 'grep_book',
+                  args: JSON.stringify({
+                    pattern: '霜月.{1,4}',
+                    isRegex: true,
+                    scope: 'all',
+                    contextLines: 1,
+                    maxMatches: 10,
+                  }),
+                },
+                {
+                  type: 'tool-call',
+                  toolCallType: 'function',
+                  toolCallId: 'call-grep-bad-regex',
+                  toolName: 'grep_book',
+                  args: JSON.stringify({
+                    pattern: '[unclosed',
+                    isRegex: true,
+                  }),
+                },
+                {
+                  type: 'tool-call',
+                  toolCallType: 'function',
+                  toolCallId: 'call-patch-ok',
+                  toolName: 'patch_doc',
+                  args: JSON.stringify({
+                    path: 'outline.md',
+                    oldText: '卷一：霜月初现',
+                    newText: '卷一：霜月惊澜',
+                    summary: '修订第一卷标题',
+                  }),
+                },
+                {
+                  type: 'tool-call',
+                  toolCallType: 'function',
+                  toolCallId: 'call-patch-ambiguous',
+                  toolName: 'patch_doc',
+                  args: JSON.stringify({
+                    path: 'wiki/world/lore.md',
+                    oldText: '灵气',
+                    newText: '元气',
+                  }),
+                },
+                {
+                  type: 'tool-call',
+                  toolCallType: 'function',
+                  toolCallId: 'call-patch-missing',
+                  toolName: 'patch_doc',
+                  args: JSON.stringify({
+                    path: 'outline.md',
+                    oldText: '不存在的旧文本',
+                    newText: '新文本',
+                  }),
+                },
+                {
+                  type: 'tool-call',
+                  toolCallType: 'function',
+                  toolCallId: 'call-patch-forbidden',
+                  toolName: 'patch_doc',
+                  args: JSON.stringify({
+                    path: 'chapters/001-chapter.md',
+                    oldText: '第一章',
+                    newText: '非法改章',
+                  }),
+                },
+                {
+                  type: 'finish',
+                  finishReason: 'tool-calls',
+                  usage: { promptTokens: 90, completionTokens: 80 },
+                },
+              ],
+            }),
+            rawCall: { rawPrompt: null, rawSettings: {} },
+          };
+        }
+        return {
+          stream: simulateReadableStream({
+            chunks: [
+              { type: 'text-delta', textDelta: '已完成文档巡检与定向补丁。' },
+              {
+                type: 'finish',
+                finishReason: 'stop',
+                usage: { promptTokens: 120, completionTokens: 20 },
+              },
+            ],
+          }),
+          rawCall: { rawPrompt: null, rawSettings: {} },
+        };
+      },
+    });
+
+    const srv = await bootServer(mockModel);
+    await fetch(`${srv.baseUrl}/project/open`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ path: projectDir }),
+    });
+
+    const store = srv.getProjectStore()!;
+    store.saveChapter('001-chapter', '# 第一章\n\n第一行引子。\n林渊施展霜月剑诀。\n第三行收尾。\n');
+    const originalOutline = '# 全书大纲\n\n卷一：霜月初现\n';
+    store.writeDoc('outline.md', originalOutline);
+    store.writeDoc('RULES.md', '# 写作铁律\n\n禁止使用现代网络流行语。\n');
+    store.writeDoc('wiki/world/lore.md', '# 世界观\n\n天地灵气充沛，各地灵气分布不均。\n');
+
+    // Place a secret marker inside .novel/ that grep_book MUST NEVER scan
+    fs.writeFileSync(
+      path.join(projectDir, '.novel', 'snapshots', 'internal-marker.json'),
+      '{"note":"霜月机密内部快照"}',
+      'utf8',
+    );
+
+    const chatRes = await fetch(`${srv.baseUrl}/chat`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        sessionId: 'sess-harness-1',
+        mode: 'agent',
+        messages: [{ id: 'm1', role: 'user', content: '检查文档并修订卷一标题' }],
+        modelConfig: { provider: 'anthropic', model: 'mock-claude' },
+      }),
+    });
+    expect(chatRes.status).toBe(200);
+    const events = parseSseBody(await chatRes.text());
+
+    // RULES.md automatically injected into agent system prompt
+    expect(capturedAgentSystem).toContain('禁止使用现代网络流行语');
+
+    // list_docs returns outline, RULES.md, and wiki
+    const listDocsEvt = events.find(
+      (e) => e.type === 'tool-result' && e.toolCallId === 'call-list-docs',
+    );
+    expect(listDocsEvt && listDocsEvt.type === 'tool-result').toBe(true);
+    const docsList = (listDocsEvt as { result: { docs: Array<{ path: string; kind: string }> } })
+      .result.docs;
+    expect(docsList.map((d) => `${d.kind}:${d.path}`).sort()).toEqual([
+      'outline:outline.md',
+      'rules:RULES.md',
+      'wiki:wiki/world/lore.md',
+    ]);
+
+    // grep_book matches chapters + outline with contextLines, and NEVER scans .novel/
+    const grepOkEvt = events.find(
+      (e) => e.type === 'tool-result' && e.toolCallId === 'call-grep-ok',
+    );
+    const grepPayload = (
+      grepOkEvt as {
+        result: {
+          matches: Array<{ filePath: string; lineNumber: number; before: string[]; after: string[] }>;
+          totalMatches: number;
+          truncated: boolean;
+        };
+      }
+    ).result;
+    expect(grepPayload.totalMatches).toBeGreaterThanOrEqual(2);
+    expect(grepPayload.matches.every((m) => !m.filePath.startsWith('.novel'))).toBe(true);
+    const chMatch = grepPayload.matches.find((m) => m.filePath === 'chapters/001-chapter.md');
+    expect(chMatch?.lineNumber).toBe(4);
+    expect(chMatch?.before).toEqual(['第一行引子。']);
+    expect(chMatch?.after).toEqual(['第三行收尾。']);
+
+    // Invalid regex returns { isError: true }
+    const grepBadEvt = events.find(
+      (e) => e.type === 'tool-result' && e.toolCallId === 'call-grep-bad-regex',
+    );
+    expect(grepBadEvt?.type === 'tool-result' && grepBadEvt.isError).toBe(true);
+
+    // patch_doc succeeded on outline.md and emitted doc-updated with snapshotId
+    const docUpdated = events.find((e) => e.type === 'doc-updated' && e.targetPath === 'outline.md');
+    expect(docUpdated).toBeDefined();
+    expect(fs.readFileSync(path.join(projectDir, 'outline.md'), 'utf8')).toContain('卷一：霜月惊澜');
+
+    // Ambiguous, missing, and forbidden chapter patch_doc all failed cleanly without touching disk
+    for (const id of ['call-patch-ambiguous', 'call-patch-missing', 'call-patch-forbidden']) {
+      const evt = events.find((e) => e.type === 'tool-result' && e.toolCallId === id);
+      expect(evt?.type === 'tool-result' && evt.isError).toBe(true);
+    }
+    expect(fs.readFileSync(path.join(projectDir, 'wiki', 'world', 'lore.md'), 'utf8')).toContain(
+      '天地灵气充沛',
+    );
+    expect(fs.readFileSync(path.join(projectDir, 'chapters', '001-chapter.md'), 'utf8')).toContain(
+      '# 第一章',
+    );
+
+    // Undo patch_doc snapshot restores outline.md cleanly
+    if (docUpdated && docUpdated.type === 'doc-updated') {
+      const undoRes = await fetch(`${srv.baseUrl}/snapshots/${docUpdated.snapshotId}/undo`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      expect(undoRes.status).toBe(200);
+      expect(fs.readFileSync(path.join(projectDir, 'outline.md'), 'utf8')).toBe(originalOutline);
+    }
+  });
+
+  it('supports read_chapter startLine/endLine pagination and enforces character truncation guardrails', async () => {
+    const projectDir = createTempDir();
+    cleanupDirs.push(projectDir);
+
+    let step = 0;
+    const mockModel = new MockLanguageModelV1({
+      doStream: async () => {
+        step += 1;
+        if (step === 1) {
+          return {
+            stream: simulateReadableStream({
+              chunks: [
+                {
+                  type: 'tool-call',
+                  toolCallType: 'function',
+                  toolCallId: 'call-read-range',
+                  toolName: 'read_chapter',
+                  args: JSON.stringify({ chapterId: '001-chapter', startLine: 2, endLine: 4 }),
+                },
+                {
+                  type: 'tool-call',
+                  toolCallType: 'function',
+                  toolCallId: 'call-read-long-ch',
+                  toolName: 'read_chapter',
+                  args: JSON.stringify({ chapterId: '001-chapter' }),
+                },
+                {
+                  type: 'tool-call',
+                  toolCallType: 'function',
+                  toolCallId: 'call-read-long-doc',
+                  toolName: 'read_doc',
+                  args: JSON.stringify({ path: 'outline.md' }),
+                },
+                {
+                  type: 'tool-call',
+                  toolCallType: 'function',
+                  toolCallId: 'call-grep-long',
+                  toolName: 'grep_book',
+                  args: JSON.stringify({ pattern: '长行标记', scope: 'chapters', maxMatches: 50 }),
+                },
+                {
+                  type: 'finish',
+                  finishReason: 'tool-calls',
+                  usage: { promptTokens: 40, completionTokens: 40 },
+                },
+              ],
+            }),
+            rawCall: { rawPrompt: null, rawSettings: {} },
+          };
+        }
+        return {
+          stream: simulateReadableStream({
+            chunks: [
+              { type: 'text-delta', textDelta: '读取完毕。' },
+              {
+                type: 'finish',
+                finishReason: 'stop',
+                usage: { promptTokens: 80, completionTokens: 8 },
+              },
+            ],
+          }),
+          rawCall: { rawPrompt: null, rawSettings: {} },
+        };
+      },
+    });
+
+    const srv = await startSidecarServer({
+      token: TEST_TOKEN,
+      port: 0,
+      modelResolver: () => mockModel,
+      maxToolOutputChars: 500,
+    });
+    servers.push(srv);
+
+    await fetch(`${srv.baseUrl}/project/open`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ path: projectDir }),
+    });
+
+    const store = srv.getProjectStore()!;
+    const manyLines = Array.from(
+      { length: 40 },
+      (_, idx) => `第${idx + 1}行：长行标记-${'甲乙丙丁戊己庚辛'.repeat(5)}`,
+    ).join('\n');
+    store.saveChapter('001-chapter', manyLines);
+    store.writeDoc('outline.md', `# 超长大纲\n\n${'大纲正文内容。'.repeat(200)}`);
+
+    const chatRes = await fetch(`${srv.baseUrl}/chat`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        sessionId: 'sess-truncate-1',
+        mode: 'agent',
+        messages: [{ id: 'm1', role: 'user', content: '分页读取章节' }],
+        modelConfig: { provider: 'openai-compatible', model: 'mock-gpt' },
+      }),
+    });
+    expect(chatRes.status).toBe(200);
+    const events = parseSseBody(await chatRes.text());
+
+    // Exact line range with 1-based numbering
+    const rangeEvt = events.find(
+      (e) => e.type === 'tool-result' && e.toolCallId === 'call-read-range',
+    ) as { result: { content: string; totalLines: number; truncated: boolean; startLine: number; endLine: number } };
+    expect(rangeEvt.result.totalLines).toBe(40);
+    expect(rangeEvt.result.startLine).toBe(2);
+    expect(rangeEvt.result.endLine).toBe(4);
+    expect(rangeEvt.result.truncated).toBe(true);
+    expect(rangeEvt.result.content).toContain('2| 第2行：');
+    expect(rangeEvt.result.content).toContain('4| 第4行：');
+    expect(rangeEvt.result.content).not.toContain('5| 第5行：');
+
+    // Full chapter read truncated by guardrail with pagination hint
+    const longChEvt = events.find(
+      (e) => e.type === 'tool-result' && e.toolCallId === 'call-read-long-ch',
+    ) as { result: { content: string; truncated: boolean; hint?: string } };
+    expect(longChEvt.result.truncated).toBe(true);
+    expect(longChEvt.result.content.length).toBeLessThanOrEqual(520);
+    expect(longChEvt.result.hint).toContain('startLine=');
+
+    // Long outline read_doc truncated with hint
+    const longDocEvt = events.find(
+      (e) => e.type === 'tool-result' && e.toolCallId === 'call-read-long-doc',
+    ) as { result: { content: string; truncated: boolean; hint?: string } };
+    expect(longDocEvt.result.truncated).toBe(true);
+    expect(longDocEvt.result.content.length).toBeLessThanOrEqual(500);
+    expect(longDocEvt.result.hint).toBeDefined();
+
+    // Long grep_book truncated with hint
+    const longGrepEvt = events.find(
+      (e) => e.type === 'tool-result' && e.toolCallId === 'call-grep-long',
+    ) as { result: { matches: unknown[]; totalMatches: number; truncated: boolean; hint?: string } };
+    expect(longGrepEvt.result.totalMatches).toBe(40);
+    expect(longGrepEvt.result.matches.length).toBeLessThan(40);
+    expect(longGrepEvt.result.truncated).toBe(true);
+    expect(longGrepEvt.result.hint).toBeDefined();
+  });
+
+  it('mode: "write" runs single-turn without tools, assembles ordered context (RULES, outline, wiki auto/pinned, prev tail, active cap), and logs transparent audit', async () => {
+    const projectDir = createTempDir();
+    cleanupDirs.push(projectDir);
+
+    const seenCalls: Array<{ system: string; toolCount: number }> = [];
+    const mockModel = new MockLanguageModelV1({
+      doStream: async (options) => {
+        const sysMsg = options.prompt.find((p) => p.role === 'system');
+        const systemText = sysMsg && typeof sysMsg.content === 'string' ? sysMsg.content : '';
+        const toolCount =
+          options.mode.type === 'regular' && Array.isArray(options.mode.tools)
+            ? options.mode.tools.length
+            : 0;
+        seenCalls.push({ system: systemText, toolCount });
+
+        return {
+          stream: simulateReadableStream({
+            chunks: [
+              { type: 'text-delta', textDelta: '林渊提剑跃上山崖，霜雪漫天飞舞。' },
+              {
+                type: 'finish',
+                finishReason: 'stop',
+                usage: { promptTokens: 200, completionTokens: 20 },
+              },
+            ],
+          }),
+          rawCall: { rawPrompt: null, rawSettings: {} },
+        };
+      },
+    });
+
+    const srv = await bootServer(mockModel);
+    await fetch(`${srv.baseUrl}/project/open`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ path: projectDir }),
+    });
+
+    const store = srv.getProjectStore()!;
+    store.writeDoc('RULES.md', '# 创作规范\n\n文风冷峻克制，少用感叹号。\n');
+    store.writeDoc('outline.md', '# 全书大纲\n\n第二章将迎来山崖决战。\n');
+    store.writeDoc('wiki/characters/lin-yuan.md', '# 林渊（字寒衣）\n\n手持霜月剑的年轻剑修。\n');
+    store.writeDoc('wiki/characters/unrelated.md', '# 墨离\n\n南疆药师，本章未出场。\n');
+
+    store.saveChapter(
+      '001-chapter',
+      `# 第一章\n\n${'前置铺垫。'.repeat(400)}第一章结尾关键句：风雪将至。`,
+    );
+    store.createChapter({
+      title: '第二章 山崖夜战',
+      content: `# 第二章 山崖夜战\n\n${'寒风呼啸。'.repeat(50)}林渊踏上青石崖口。`,
+    });
+
+    // 1) Auto-match wiki + default outline + prev chapter tail + maxChapterChars cap
+    const secretKey = 'sk-write-mode-secret-key';
+    const writeRes1 = await fetch(`${srv.baseUrl}/chat`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        sessionId: 'sess-write-1',
+        mode: 'write',
+        activeChapterId: '002-chapter',
+        writeContext: {
+          maxChapterChars: 60,
+        },
+        messages: [{ id: 'w1', role: 'user', content: '续写林渊迎敌的下一段' }],
+        modelConfig: {
+          provider: 'openai-compatible',
+          model: 'mock-writer',
+          apiKey: secretKey,
+        },
+      }),
+    });
+    expect(writeRes1.status).toBe(200);
+    const events1 = parseSseBody(await writeRes1.text());
+    expect(events1.some((e) => e.type === 'tool-call')).toBe(false);
+    expect(events1.some((e) => e.type === 'text-delta')).toBe(true);
+    expect(events1.some((e) => e.type === 'done')).toBe(true);
+
+    // Strictly single-turn with zero tools passed to model
+    expect(seenCalls).toHaveLength(1);
+    expect(seenCalls[0]!.toolCount).toBe(0);
+
+    const sys1 = seenCalls[0]!.system;
+    // Verify ordered context sections: RULES -> outline -> auto-matched wiki -> prev tail -> active chapter
+    const idxRules = sys1.indexOf('文风冷峻克制');
+    const idxOutline = sys1.indexOf('第二章将迎来山崖决战');
+    const idxMatchedWiki = sys1.indexOf('手持霜月剑的年轻剑修');
+    const idxPrevTail = sys1.indexOf('第一章结尾关键句：风雪将至');
+    const idxActive = sys1.indexOf('林渊踏上青石崖口');
+    expect(idxRules).toBeGreaterThan(-1);
+    expect(idxOutline).toBeGreaterThan(idxRules);
+    expect(idxMatchedWiki).toBeGreaterThan(idxOutline);
+    expect(idxPrevTail).toBeGreaterThan(idxMatchedWiki);
+    expect(idxActive).toBeGreaterThan(idxPrevTail);
+    // Unrelated character card should NOT be auto-matched
+    expect(sys1).not.toContain('南疆药师');
+    // Active chapter was capped to maxChapterChars (truncated from head)
+    expect(sys1).toContain('保留末尾 60 字');
+
+    // Audit entry transparently includes assembled system/context message and leaks NO API key
+    const auditRes = await fetch(`${srv.baseUrl}/audit`, { headers: authHeaders() });
+    const audits = (await auditRes.json()) as unknown[];
+    const latestAudit = AuditEntrySchema.parse(audits[0]);
+    expect(latestAudit.requestMessages[0]?.role).toBe('system');
+    expect(latestAudit.requestMessages[0]?.content).toContain('文风冷峻克制');
+    expect(latestAudit.requestMessages[0]?.content).toContain('第二章将迎来山崖决战');
+    expect(latestAudit.toolCalls).toEqual([]);
+    expect(JSON.stringify(latestAudit)).not.toContain(secretKey);
+
+    // 2) Explicit writeContext toggles: includeOutline=false, includePrevChapterTail=false, explicit wikiPaths
+    const writeRes2 = await fetch(`${srv.baseUrl}/chat`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        sessionId: 'sess-write-2',
+        mode: 'write',
+        activeChapterId: '002-chapter',
+        writeContext: {
+          includeOutline: false,
+          includePrevChapterTail: false,
+          wikiPaths: ['characters/unrelated.md'],
+        },
+        messages: [{ id: 'w2', role: 'user', content: '插入一段墨离的远景描写' }],
+        modelConfig: { provider: 'openai-compatible', model: 'mock-writer' },
+      }),
+    });
+    expect(writeRes2.status).toBe(200);
+    await writeRes2.text();
+
+    expect(seenCalls).toHaveLength(2);
+    const sys2 = seenCalls[1]!.system;
+    expect(sys2).toContain('文风冷峻克制'); // RULES.md always injected
+    expect(sys2).not.toContain('第二章将迎来山崖决战'); // outline excluded
+    expect(sys2).not.toContain('第一章结尾关键句'); // prev tail excluded
+    expect(sys2).toContain('南疆药师'); // explicitly pinned wiki included
+    expect(sys2).not.toContain('手持霜月剑的年轻剑修'); // non-pinned wiki excluded
+  });
 });

@@ -14,12 +14,15 @@ import type {
   ChapterDoc,
   ChapterMeta,
   ChapterSuggestion,
+  ChatMode,
+  CreateChapterRequest,
   HealthResponse,
   ModelProviderConfig,
   OutlineDoc,
   ProjectInfo,
   SseEvent,
   WikiDoc,
+  WriteContextOptions,
 } from '@novel-agent/protocol';
 import { getSidecarBootstrap } from './lib/bridge';
 import { loadModelConfig } from './lib/model-config';
@@ -41,6 +44,14 @@ function makeId(prefix: string): string {
     return `${prefix}-${crypto.randomUUID()}`;
   }
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+}
+
+function upsertChapterMeta(
+  list: ChapterMeta[],
+  next: ChapterMeta,
+): ChapterMeta[] {
+  const without = list.filter((item) => item.id !== next.id);
+  return [...without, next].sort((a, b) => a.order - b.order);
 }
 
 export function App() {
@@ -65,6 +76,10 @@ export function App() {
 
   const [messages, setMessages] = useState<UiChatMessage[]>([]);
   const [streaming, setStreaming] = useState(false);
+  const [chatMode, setChatMode] = useState<ChatMode>('agent');
+  const [writeContext, setWriteContext] = useState<WriteContextOptions>({
+    includeOutline: true,
+  });
   const [suggestions, setSuggestions] = useState<ChapterSuggestion[]>([]);
   const [activeSuggestionId, setActiveSuggestionId] = useState<string | null>(
     null,
@@ -204,6 +219,15 @@ export function App() {
             prev.map((ch) => (ch.id === chapterId ? updated.meta : ch)),
           );
         } else {
+          setChapterDoc((prev) =>
+            prev && prev.meta.id === chapterId
+              ? {
+                  ...prev,
+                  meta: { ...prev.meta, updatedAt: new Date().toISOString() },
+                  content,
+                }
+              : prev,
+          );
           const list = await client.listChapters().catch(() => null);
           if (list) setChapters(list);
         }
@@ -212,6 +236,37 @@ export function App() {
       }
     },
     [client],
+  );
+
+  const handleCreateChapter = useCallback(
+    async (req: CreateChapterRequest) => {
+      if (!client) return;
+      const created = await client.createChapter(req);
+      setChapters((prev) => upsertChapterMeta(prev, created.meta));
+      setActiveDoc({ kind: 'chapter', id: created.meta.id });
+      if (created.chapter) {
+        setChapterDoc(created.chapter);
+      } else {
+        const fresh = await client.getChapter(created.meta.id);
+        setChapterDoc(fresh);
+      }
+    },
+    [client],
+  );
+
+  const handleAppendToChapter = useCallback(
+    async (messageId: string, addition: string) => {
+      if (!client || activeDoc.kind !== 'chapter' || !chapterDoc) return;
+      const existing = chapterDoc.content.trimEnd();
+      const nextContent = existing
+        ? `${existing}\n\n${addition.trim()}`
+        : addition.trim();
+      await handleSaveChapter(chapterDoc.meta.id, nextContent);
+      setMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, appended: true } : m)),
+      );
+    },
+    [activeDoc.kind, chapterDoc, client, handleSaveChapter],
   );
 
   const handleApplySuggestion = useCallback(
@@ -292,6 +347,7 @@ export function App() {
         id: assistantId,
         role: 'assistant',
         content: '',
+        mode: chatMode,
         reasoning: '',
         toolCalls: [],
         suggestions: [],
@@ -401,6 +457,10 @@ export function App() {
             void refreshReferenceDocs();
             break;
 
+          case 'chapter-created':
+            setChapters((prev) => upsertChapterMeta(prev, event.chapter));
+            break;
+
           case 'audit-entry':
             setAuditEntries((prev) => [
               event.entry,
@@ -437,6 +497,8 @@ export function App() {
               ? { activeChapterId: activeDoc.id }
               : {}),
             modelConfig,
+            mode: chatMode,
+            ...(chatMode === 'write' ? { writeContext } : {}),
           },
           handleEvent,
           controller.signal,
@@ -470,7 +532,15 @@ export function App() {
         }
       }
     },
-    [activeDoc, client, messages, modelConfig, refreshReferenceDocs],
+    [
+      activeDoc,
+      chatMode,
+      client,
+      messages,
+      modelConfig,
+      refreshReferenceDocs,
+      writeContext,
+    ],
   );
 
   const handleJumpToSuggestion = useCallback(
@@ -637,10 +707,17 @@ export function App() {
                 <ChatPane
                   messages={messages}
                   streaming={streaming}
+                  chatMode={chatMode}
+                  writeContext={writeContext}
+                  wikiDocs={wikiDocs}
                   activeChapterTitle={activeChapterTitle}
+                  hasActiveChapter={activeDoc.kind === 'chapter' && chapterDoc !== null}
                   modelConfig={modelConfig}
+                  onChatModeChange={setChatMode}
+                  onWriteContextChange={setWriteContext}
                   onSend={handleSendChat}
                   onAbort={handleAbortChat}
+                  onAppendToChapter={handleAppendToChapter}
                   onJumpToSuggestion={handleJumpToSuggestion}
                   onOpenSettings={() => setSettingsOpen(true)}
                 />
@@ -662,6 +739,7 @@ export function App() {
                   onSelectSuggestion={setActiveSuggestionId}
                   onSaveChapter={handleSaveChapter}
                   onApplySuggestion={handleApplySuggestion}
+                  onCreateChapter={handleCreateChapter}
                 />
               </div>
             )}

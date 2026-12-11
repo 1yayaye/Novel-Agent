@@ -16,6 +16,7 @@ const SAMPLE_CHAT_REQ: ChatRequest = {
   sessionId: 'sess-01',
   messages: [{ id: 'm1', role: 'user', content: '帮我润色第一段' }],
   activeChapterId: '001-chapter',
+  mode: 'agent',
   modelConfig: {
     provider: 'openai-compatible',
     model: 'gpt-4o-mini',
@@ -85,6 +86,17 @@ describe('SidecarClient', () => {
         targetPath: 'outline.md',
         snapshotId: 'snap-42',
         summary: '更新大纲',
+      },
+      {
+        type: 'chapter-created',
+        chapter: {
+          id: '002-chapter',
+          title: '第二章',
+          filename: '002-chapter.md',
+          order: 1,
+          wordCount: 0,
+          updatedAt: '2026-12-11T12:00:00.000Z',
+        },
       },
       { type: 'text-delta', delta: '已生成改稿建议。' },
       { type: 'done', finishReason: 'stop' },
@@ -176,5 +188,36 @@ describe('SidecarClient', () => {
         auth: 'Bearer test-secret-token',
       },
     ]);
+  });
+
+  it('calls POST /chapters via createChapter with Bearer auth', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      expect(String(input)).toBe('http://127.0.0.1:4317/chapters');
+      expect(init?.method).toBe('POST');
+      const headers = new Headers(init?.headers);
+      expect(headers.get('Authorization')).toBe('Bearer test-secret-token');
+      expect(JSON.parse(String(init?.body ?? '{}'))).toEqual({
+        title: '第二章 新起点',
+      });
+      return new Response(
+        JSON.stringify({
+          meta: {
+            id: '002-chapter',
+            title: '第二章 新起点',
+            filename: '002-chapter.md',
+            order: 1,
+            wordCount: 0,
+            updatedAt: '2026-12-12T00:45:00.000Z',
+          },
+          content: '# 第二章 新起点\n',
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const client = new SidecarClient(BOOTSTRAP, { fetchImpl: fetchMock });
+    const created = await client.createChapter({ title: '第二章 新起点' });
+    expect(created.meta.id).toBe('002-chapter');
+    expect(created.chapter?.content).toContain('第二章 新起点');
   });
 });

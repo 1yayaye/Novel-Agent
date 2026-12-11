@@ -5,6 +5,7 @@ import {
   ChapterMetaSchema,
   ChapterSuggestionSchema,
   ChatRequestSchema,
+  CreateChapterRequestSchema,
   HealthResponseSchema,
   OutlineDocSchema,
   ProjectInfoSchema,
@@ -17,6 +18,7 @@ import {
   type ChapterMeta,
   type ChapterSuggestion,
   type ChatRequest,
+  type CreateChapterRequest,
   type HealthResponse,
   type OutlineDoc,
   type ProjectInfo,
@@ -53,6 +55,18 @@ export type ApplySuggestionResult = {
   suggestion?: ChapterSuggestion;
   chapter?: ChapterDoc;
 };
+
+const CreateChapterResponseSchema = z.union([
+  ChapterDocSchema,
+  ChapterMetaSchema,
+]);
+
+export type CreateChapterResult = {
+  meta: ChapterMeta;
+  chapter?: ChapterDoc;
+};
+
+export type ChatRequestInput = z.input<typeof ChatRequestSchema>;
 
 export interface SidecarClientOptions {
   fetchImpl?: typeof fetch;
@@ -150,6 +164,22 @@ export class SidecarClient {
     return this.requestJson('/chapters', z.array(ChapterMetaSchema), {
       method: 'GET',
     });
+  }
+
+  async createChapter(req: CreateChapterRequest): Promise<CreateChapterResult> {
+    const validatedReq = CreateChapterRequestSchema.parse(req);
+    const raw = await this.requestJson(
+      '/chapters',
+      CreateChapterResponseSchema,
+      {
+        method: 'POST',
+        body: JSON.stringify(validatedReq),
+      },
+    );
+    if ('meta' in raw && 'content' in raw) {
+      return { meta: raw.meta, chapter: raw };
+    }
+    return { meta: raw };
   }
 
   async getChapter(id: string): Promise<ChapterDoc> {
@@ -257,7 +287,7 @@ export class SidecarClient {
    * Aborting `signal` cancels the stream and best-effort notifies `POST /chat/:sessionId/abort`.
    */
   async streamChat(
-    req: ChatRequest,
+    req: ChatRequestInput | ChatRequest,
     onEvent: (event: SseEvent) => void,
     signal?: AbortSignal,
   ): Promise<void> {

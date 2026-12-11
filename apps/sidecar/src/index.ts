@@ -9,9 +9,15 @@ export {
   PathSecurityError,
   NotFoundError,
   ConflictError,
+  InvalidPatternError,
+  type GrepBookOptions,
+  type GrepBookResult,
+  type GrepMatch,
+  type GrepScope,
 } from './storage/project-store.js';
 export { IndexDb, type SearchHit } from './storage/index-db.js';
-export { ChatEngine } from './agent/chat-engine.js';
+export { ChatEngine, MAX_TOOL_OUTPUT_CHARS } from './agent/chat-engine.js';
+export { ContextAssembler, type AssembledPrompt } from './agent/context-assembler.js';
 export { resolveLanguageModel, type ModelResolver } from './agent/model-factory.js';
 
 /**
