@@ -5,7 +5,6 @@ import {
   FolderOpen,
   RefreshCw,
   Settings2,
-  Sparkles,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -22,7 +21,6 @@ export interface LaunchScreenProps {
   onRetryHealth: () => Promise<void>;
   onOpenProject: (path: string) => Promise<void>;
   onOpenSettings: () => void;
-  onEnterDemo: () => void;
 }
 
 const ENTRANCE_SPRING = {
@@ -42,7 +40,6 @@ export function LaunchScreen({
   onRetryHealth,
   onOpenProject,
   onOpenSettings,
-  onEnterDemo,
 }: LaunchScreenProps) {
   const [folderPath, setFolderPath] = useState('');
   const [picking, setPicking] = useState(false);
@@ -192,14 +189,6 @@ export function LaunchScreen({
               <span className="font-mono text-[11px] text-[#7B8798]">
                 Endpoint {sidecarUrl}
               </span>
-              <button
-                type="button"
-                onClick={onEnterDemo}
-                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#2B5CE6] transition-colors hover:bg-[#E8F0FE]"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                预览离线演示工作台
-              </button>
             </div>
           </div>
         </motion.div>

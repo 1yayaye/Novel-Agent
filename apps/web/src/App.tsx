@@ -24,15 +24,6 @@ import type {
 import { getSidecarBootstrap } from './lib/bridge';
 import { loadModelConfig } from './lib/model-config';
 import { SidecarClient } from './lib/sidecar-client';
-import {
-  DEMO_AUDIT,
-  DEMO_CHAPTER_DOCS,
-  DEMO_MESSAGES,
-  DEMO_OUTLINE,
-  DEMO_PROJECT,
-  DEMO_SUGGESTION,
-  DEMO_WIKI,
-} from './lib/demo-workspace';
 import { LaunchScreen } from './components/LaunchScreen';
 import { ChatPane, type UiChatMessage } from './components/ChatPane';
 import {
@@ -59,7 +50,6 @@ export function App() {
   const [healthError, setHealthError] = useState<string | null>(null);
   const [checkingHealth, setCheckingHealth] = useState(true);
 
-  const [demoMode, setDemoMode] = useState(false);
   const [project, setProject] = useState<ProjectInfo | null>(null);
   const [openingProject, setOpeningProject] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
@@ -131,33 +121,28 @@ export function App() {
 
   const loadChapterById = useCallback(
     async (id: string) => {
-      if (demoMode) {
-        setChapterDoc(DEMO_CHAPTER_DOCS[id] ?? null);
-        return;
-      }
       if (!client) return;
       const doc = await client.getChapter(id);
       setChapterDoc(doc);
     },
-    [client, demoMode],
+    [client],
   );
 
   const refreshReferenceDocs = useCallback(async () => {
-    if (demoMode || !client) return;
+    if (!client) return;
     const [nextOutline, nextWiki] = await Promise.all([
       client.getOutline().catch(() => null),
       client.listWiki().catch(() => []),
     ]);
     if (nextOutline) setOutline(nextOutline);
     setWikiDocs(nextWiki);
-  }, [client, demoMode]);
+  }, [client]);
 
   const handleOpenProject = useCallback(
     async (path: string) => {
       if (!client) return;
       setOpeningProject(true);
       setOpenError(null);
-      setDemoMode(false);
       try {
         const info = await client.openProject(path);
         setProject(info);
@@ -197,25 +182,6 @@ export function App() {
     [client],
   );
 
-  const handleEnterDemo = useCallback(() => {
-    setDemoMode(true);
-    setProject(DEMO_PROJECT);
-    setChapters(DEMO_PROJECT.chapters);
-    setActiveDoc({ kind: 'chapter', id: '001-chapter' });
-    setChapterDoc(DEMO_CHAPTER_DOCS['001-chapter']!);
-    setOutline(DEMO_OUTLINE);
-    setWikiDocs(DEMO_WIKI);
-    setMessages(DEMO_MESSAGES);
-    setSuggestions([DEMO_SUGGESTION]);
-    setActiveSuggestionId(DEMO_SUGGESTION.id);
-    setAuditEntries(DEMO_AUDIT);
-    setDocUpdateNotice({
-      snapshotId: 'snap-demo-01',
-      targetPath: 'outline.md',
-      summary: '补充了第一章雨夜线索与钟楼蓝图备注',
-    });
-  }, []);
-
   const handleSelectDoc = useCallback(
     (doc: ActiveDocumentView) => {
       setActiveDoc(doc);
@@ -228,12 +194,6 @@ export function App() {
 
   const handleSaveChapter = useCallback(
     async (chapterId: string, content: string) => {
-      if (demoMode) {
-        setChapterDoc((prev) =>
-          prev && prev.meta.id === chapterId ? { ...prev, content } : prev,
-        );
-        return;
-      }
       if (!client) return;
       setSavingChapter(true);
       try {
@@ -251,40 +211,11 @@ export function App() {
         setSavingChapter(false);
       }
     },
-    [client, demoMode],
+    [client],
   );
 
   const handleApplySuggestion = useCallback(
     async (req: ApplySuggestionRequest) => {
-      if (demoMode) {
-        const target = suggestions.find((s) => s.id === req.suggestionId);
-        setSuggestions((prev) =>
-          prev.map((s) =>
-            s.id === req.suggestionId
-              ? {
-                  ...s,
-                  status: req.decision === 'accept' ? 'accepted' : 'rejected',
-                }
-              : s,
-          ),
-        );
-        if (req.decision === 'accept' && target) {
-          setChapterDoc((prev) =>
-            prev && prev.meta.id === req.chapterId
-              ? {
-                  ...prev,
-                  meta: { ...prev.meta, updatedAt: new Date().toISOString() },
-                  content: prev.content.replace(
-                    target.originalText,
-                    target.proposedText,
-                  ),
-                }
-              : prev,
-          );
-        }
-        return;
-      }
-
       if (!client) return;
       const res = await client.applySuggestion(req);
       setSuggestions((prev) =>
@@ -312,15 +243,11 @@ export function App() {
         }
       }
     },
-    [client, demoMode, suggestions],
+    [client],
   );
 
   const handleUndoSnapshot = useCallback(
     async (snapshotId: string) => {
-      if (demoMode) {
-        setDocUpdateNotice(null);
-        return;
-      }
       if (!client) return;
       const result = await client.undoSnapshot(snapshotId);
       if (result.targetPath === 'outline.md') {
@@ -332,11 +259,11 @@ export function App() {
         await refreshReferenceDocs();
       }
     },
-    [client, demoMode, refreshReferenceDocs],
+    [client, refreshReferenceDocs],
   );
 
   const handleRefreshAudit = useCallback(async () => {
-    if (demoMode || !client) return;
+    if (!client) return;
     setAuditLoading(true);
     try {
       const list = await client.listAudit();
@@ -344,7 +271,7 @@ export function App() {
     } finally {
       setAuditLoading(false);
     }
-  }, [client, demoMode]);
+  }, [client]);
 
   const handleAbortChat = useCallback(() => {
     abortControllerRef.current?.abort();
@@ -380,22 +307,6 @@ export function App() {
       }));
 
       setMessages((prev) => [...prev, userMsg, assistantStub]);
-
-      if (demoMode) {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantId
-              ? {
-                  ...m,
-                  isStreaming: false,
-                  content:
-                    '当前处于离线演示模式。启动本地 Sidecar 并打开真实项目文件夹后，即可接入你配置的模型进行实时流式协创。',
-                }
-              : m,
-          ),
-        );
-        return;
-      }
 
       if (!client) return;
       const controller = new AbortController();
@@ -559,7 +470,7 @@ export function App() {
         }
       }
     },
-    [activeDoc, client, demoMode, messages, modelConfig, refreshReferenceDocs],
+    [activeDoc, client, messages, modelConfig, refreshReferenceDocs],
   );
 
   const handleJumpToSuggestion = useCallback(
@@ -607,7 +518,6 @@ export function App() {
           }}
           onOpenProject={handleOpenProject}
           onOpenSettings={() => setSettingsOpen(true)}
-          onEnterDemo={handleEnterDemo}
         />
       ) : (
         <div className="flex h-screen flex-col overflow-hidden bg-[#F7F8FA] text-[#18202C]">
@@ -619,7 +529,6 @@ export function App() {
                 onClick={() => {
                   handleAbortChat();
                   setProject(null);
-                  setDemoMode(false);
                 }}
                 title="返回项目选择页"
                 className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#18202C] text-white transition-colors hover:bg-[#2B5CE6]"
@@ -627,16 +536,9 @@ export function App() {
                 <BookOpen className="h-3.5 w-3.5" />
               </button>
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h1 className="truncate text-sm font-semibold text-[#18202C]">
-                    {project.title}
-                  </h1>
-                  {demoMode && (
-                    <span className="rounded bg-[#FFF5E5] px-1.5 py-0.5 text-[10px] font-medium text-[#B26A00]">
-                      离线演示
-                    </span>
-                  )}
-                </div>
+                <h1 className="truncate text-sm font-semibold text-[#18202C]">
+                  {project.title}
+                </h1>
               </div>
             </div>
 
@@ -713,7 +615,6 @@ export function App() {
                 onClick={() => {
                   handleAbortChat();
                   setProject(null);
-                  setDemoMode(false);
                 }}
                 className="inline-flex items-center gap-1 rounded-lg border border-[#DCE2EC] bg-white px-2.5 py-1.5 text-xs font-medium text-[#546175] transition-colors hover:bg-[#F7F8FA] hover:text-[#18202C]"
               >
