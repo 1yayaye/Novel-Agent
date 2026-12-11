@@ -179,3 +179,36 @@ export function countManuscriptWords(text: string): number {
     .filter(Boolean).length;
   return cjk + nonCjk;
 }
+
+export interface TextQuote {
+  id: string;
+  chapterId: string;
+  chapterTitle: string;
+  text: string;
+}
+
+/**
+ * Format attached manuscript excerpts as structured Markdown blockquotes
+ * ahead of the user's instruction, preserving exact original text verbatim.
+ */
+export function formatMessageWithQuotes(
+  userText: string,
+  quotes: TextQuote[],
+): string {
+  const trimmedInstruction = userText.trim();
+  if (quotes.length === 0) {
+    return trimmedInstruction;
+  }
+
+  const quoteBlocks = quotes.map((q) => {
+    const quotedLines = q.text
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map((line) => `> ${line}`)
+      .join('\n');
+    return `引用自「${q.chapterTitle}」（\`${q.chapterId}\`）：\n${quotedLines}`;
+  });
+
+  const prefix = quoteBlocks.join('\n\n');
+  return trimmedInstruction ? `${prefix}\n\n${trimmedInstruction}` : prefix;
+}

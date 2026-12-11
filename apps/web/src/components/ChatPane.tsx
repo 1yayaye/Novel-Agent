@@ -11,11 +11,13 @@ import {
   FilePlus2,
   Library,
   PenLine,
+  Quote,
   Search,
   Send,
   Sparkles,
   Square,
   Wrench,
+  X,
 } from 'lucide-react';
 import type {
   ChapterSuggestion,
@@ -26,6 +28,7 @@ import type {
   WikiDoc,
   WriteContextOptions,
 } from '@novel-agent/protocol';
+import type { TextQuote } from '../lib/markdown';
 import { ContextPreviewDialog } from './ContextPreviewDialog';
 
 export interface UiChatMessage {
@@ -48,11 +51,15 @@ export interface ChatPaneProps {
   chatMode: ChatMode;
   writeContext: WriteContextOptions;
   wikiDocs: WikiDoc[];
+  quotes: TextQuote[];
+  composerFocusTick: number;
   activeChapterTitle: string | null;
   hasActiveChapter: boolean;
   modelConfig: ModelProviderConfig;
   onChatModeChange: (mode: ChatMode) => void;
   onWriteContextChange: (next: WriteContextOptions) => void;
+  onRemoveQuote: (quoteId: string) => void;
+  onClearQuotes: () => void;
   onSend: (text: string) => Promise<void>;
   onAbort: () => void;
   onPreviewContext?: (draftText: string) => Promise<ContextPreviewResponse>;
@@ -214,11 +221,15 @@ export function ChatPane({
   chatMode,
   writeContext,
   wikiDocs,
+  quotes,
+  composerFocusTick,
   activeChapterTitle,
   hasActiveChapter,
   modelConfig,
   onChatModeChange,
   onWriteContextChange,
+  onRemoveQuote,
+  onClearQuotes,
   onSend,
   onAbort,
   onPreviewContext,
@@ -239,14 +250,23 @@ export function ChatPane({
     message: string;
   } | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages.length, streaming]);
 
+  useEffect(() => {
+    if (composerFocusTick > 0) {
+      textareaRef.current?.focus();
+    }
+  }, [composerFocusTick]);
+
+  const canSend = draft.trim().length > 0 || quotes.length > 0;
+
   const submit = async () => {
     const text = draft.trim();
-    if (!text || streaming) return;
+    if ((!text && quotes.length === 0) || streaming) return;
     setDraft('');
     await onSend(text);
   };
@@ -469,66 +489,67 @@ export function ChatPane({
       </div>
 
       <div className="border-t border-[#DCE2EC] bg-white p-3.5">
-        {/* Dual-mode segmented switch + model badge */}
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <div
-            role="radiogroup"
-            aria-label="对话模式"
-            className="inline-flex items-center rounded-lg border border-[#DCE2EC] bg-[#EEF1F5] p-0.5"
-          >
-            {CHAT_MODES.map((item) => {
-              const active = chatMode === item.value;
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => onChatModeChange(item.value)}
-                  className={`relative z-0 inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                    active
-                      ? 'text-[#18202C]'
-                      : 'text-[#546175] hover:text-[#18202C]'
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="chat-mode-slider"
-                      transition={MODE_SLIDER_SPRING}
-                      className="absolute inset-0 -z-10 rounded-md border border-[#DCE2EC] bg-white"
-                    />
-                  )}
-                  {item.value === 'agent' ? (
-                    <Sparkles className="h-3 w-3 text-[#2B5CE6]" />
-                  ) : (
-                    <PenLine className="h-3 w-3 text-[#157F5E]" />
-                  )}
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
+        {/* Dual-mode segmented switch + preview + model badge */}
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <div
+              role="radiogroup"
+              aria-label="对话模式"
+              className="inline-flex shrink-0 items-center rounded-lg border border-[#DCE2EC] bg-[#EEF1F5] p-0.5"
+            >
+              {CHAT_MODES.map((item) => {
+                const active = chatMode === item.value;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => onChatModeChange(item.value)}
+                    className={`relative z-0 inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                      active
+                        ? 'text-[#18202C]'
+                        : 'text-[#546175] hover:text-[#18202C]'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="chat-mode-slider"
+                        transition={MODE_SLIDER_SPRING}
+                        className="absolute inset-0 -z-10 rounded-md border border-[#DCE2EC] bg-white"
+                      />
+                    )}
+                    {item.value === 'agent' ? (
+                      <Sparkles className="h-3 w-3 shrink-0 text-[#2B5CE6]" />
+                    ) : (
+                      <PenLine className="h-3 w-3 shrink-0 text-[#157F5E]" />
+                    )}
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
 
-          <div className="flex items-center gap-1.5">
             {onPreviewContext && (
               <button
                 type="button"
                 onClick={handleOpenPreview}
-                className="inline-flex items-center gap-1 rounded-md border border-[#DCE2EC] bg-white px-2 py-1 text-[11px] font-medium text-[#546175] transition-colors hover:border-[#2B5CE6] hover:text-[#2B5CE6]"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[#DCE2EC] bg-white px-2 py-1 text-[11px] font-medium text-[#546175] transition-colors hover:border-[#2B5CE6] hover:text-[#2B5CE6]"
               >
-                <Eye className="h-3 w-3" />
+                <Eye className="h-3 w-3 shrink-0" />
                 <span>预览上下文</span>
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="shrink-0 rounded bg-[#EEF1F5] px-2 py-0.5 font-mono text-[11px] text-[#18202C] transition-colors hover:bg-[#DCE2EC]"
-            >
-              {modelConfig.provider} / {modelConfig.model}
-            </button>
           </div>
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            title={`${modelConfig.provider} / ${modelConfig.model}`}
+            className="min-w-0 max-w-full truncate rounded bg-[#EEF1F5] px-2 py-0.5 font-mono text-[11px] text-[#18202C] transition-colors hover:bg-[#DCE2EC]"
+          >
+            {modelConfig.provider} / {modelConfig.model}
+          </button>
         </div>
 
         {/* Lightweight write-mode context bar */}
@@ -542,7 +563,7 @@ export function ChatPane({
                 type="button"
                 aria-pressed={includeOutline}
                 onClick={toggleOutline}
-                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium transition-colors ${
+                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 font-medium transition-colors ${
                   includeOutline
                     ? 'border-[#C6DAFF] bg-[#E8F0FE] text-[#2B5CE6]'
                     : 'border-[#DCE2EC] bg-white text-[#7B8798] hover:text-[#18202C]'
@@ -556,7 +577,7 @@ export function ChatPane({
                 type="button"
                 aria-expanded={wikiPickerOpen}
                 onClick={() => setWikiPickerOpen((prev) => !prev)}
-                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium transition-colors ${
+                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 font-medium transition-colors ${
                   pinnedWikiPaths.length > 0
                     ? 'border-[#BFE6D6] bg-[#E6F5EF] text-[#157F5E]'
                     : 'border-[#DCE2EC] bg-white text-[#546175] hover:text-[#18202C]'
@@ -625,8 +646,54 @@ export function ChatPane({
           </span>
         </div>
 
+        {/* Attached manuscript quote chips */}
+        {quotes.length > 0 && (
+          <div
+            aria-label="已引用正文片段"
+            className="mb-2 flex flex-wrap items-center gap-1.5"
+          >
+            {quotes.map((quote) => (
+              <span
+                key={quote.id}
+                title={quote.text}
+                className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#C6DAFF] bg-[#E8F0FE] py-1 pl-2 pr-1 text-[11px] text-[#18202C]"
+              >
+                <Quote className="h-3 w-3 shrink-0 text-[#2B5CE6]" />
+                <span className="shrink-0 font-medium text-[#2B5CE6]">
+                  {quote.chapterTitle}
+                </span>
+                <span className="max-w-[160px] truncate font-serif text-[#18202C]">
+                  {quote.text}
+                </span>
+                <span className="shrink-0 tabular-nums text-[#546175]">
+                  {quote.text.length}字
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onRemoveQuote(quote.id)}
+                  aria-label={`移除引用：${quote.chapterTitle}`}
+                  className="rounded p-0.5 text-[#546175] transition-colors hover:bg-[#D2E3FC] hover:text-[#18202C]"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+
+            {quotes.length > 1 && (
+              <button
+                type="button"
+                onClick={onClearQuotes}
+                className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] text-[#546175] transition-colors hover:bg-[#EEF1F5] hover:text-[#18202C]"
+              >
+                清空引用
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="rounded-xl border border-[#DCE2EC] bg-[#F7F8FA] p-2 focus-within:border-[#2B5CE6] focus-within:bg-white">
           <textarea
+            ref={textareaRef}
             aria-label="对话输入框"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -658,8 +725,8 @@ export function ChatPane({
               <button
                 type="button"
                 onClick={() => void submit()}
-                disabled={!draft.trim()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#2B5CE6] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#214BC4] disabled:opacity-45"
+                disabled={!canSend}
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#2B5CE6] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#214BC4] disabled:opacity-45"
               >
                 <Send className="h-3.5 w-3.5" />
                 发送
@@ -676,7 +743,7 @@ export function ChatPane({
           preview={previewData}
           loading={previewLoading}
           error={previewError}
-          hasDraft={draft.trim().length > 0}
+          hasDraft={canSend}
           streaming={streaming}
           onRefresh={() => void fetchPreview(draft)}
           onConfirmSend={handleConfirmSendFromPreview}

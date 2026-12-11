@@ -29,6 +29,7 @@ import {
   countManuscriptWords,
   markdownToHtml,
   proseMirrorToMarkdown,
+  type TextQuote,
 } from '../lib/markdown';
 import {
   SUGGESTION_PLUGIN_KEY,
@@ -54,6 +55,7 @@ export interface ManuscriptPaneProps {
   onSaveChapter: (chapterId: string, content: string) => Promise<void>;
   onApplySuggestion: (req: ApplySuggestionRequest) => Promise<void>;
   onCreateChapter?: (req: CreateChapterRequest) => Promise<void>;
+  onQuoteSelection?: (quote: TextQuote) => void;
 }
 
 const REVIEW_SPRING = {
@@ -62,6 +64,26 @@ const REVIEW_SPRING = {
   damping: 34,
   mass: 0.85,
 };
+
+const QUOTE_BUTTON_SPRING = {
+  type: 'spring' as const,
+  stiffness: 480,
+  damping: 32,
+  mass: 0.7,
+};
+
+interface SelectionQuoteAnchor {
+  text: string;
+  top: number;
+  left: number;
+}
+
+function makeQuoteId(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return `quote-${crypto.randomUUID()}`;
+  }
+  return `quote-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+}
 
 export function ManuscriptPane({
   chapters,
@@ -77,6 +99,7 @@ export function ManuscriptPane({
   onSaveChapter,
   onApplySuggestion,
   onCreateChapter,
+  onQuoteSelection,
 }: ManuscriptPaneProps) {
   const [railOpen, setRailOpen] = useState(true);
   const [dirty, setDirty] = useState(false);
@@ -89,6 +112,12 @@ export function ManuscriptPane({
   const [createChapterError, setCreateChapterError] = useState<string | null>(
     null,
   );
+  const [selectionAnchor, setSelectionAnchor] =
+    useState<SelectionQuoteAnchor | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const chapterMetaRef = useRef(chapterDoc?.meta ?? null);
+  chapterMetaRef.current =
+    activeDoc.kind === 'chapter' ? (chapterDoc?.meta ?? null) : null;
   const syncingRef = useRef(false);
   const loadedSignatureRef = useRef<string>('');
 
@@ -128,6 +157,52 @@ export function ManuscriptPane({
       setDirty(true);
       setLiveWordCount(countManuscriptWords(proseMirrorToMarkdown(ed.state.doc)));
     },
+    onSelectionUpdate({ editor: ed }) {
+      if (!chapterMetaRef.current) {
+        setSelectionAnchor(null);
+        return;
+      }
+      const { from, to, empty } = ed.state.selection;
+      if (empty || from === to) {
+        setSelectionAnchor(null);
+        return;
+      }
+      const text = ed.state.doc.textBetween(from, to, '\n\n').trim();
+      if (!text) {
+        setSelectionAnchor(null);
+        return;
+      }
+
+      const container = scrollContainerRef.current;
+      let top = 16;
+      let left = 16;
+      if (container) {
+        try {
+          const coords = ed.view.coordsAtPos(to);
+          const rect = container.getBoundingClientRect();
+          if (
+            Number.isFinite(coords.top) &&
+            Number.isFinite(coords.right) &&
+            rect.width > 0
+          ) {
+            const rawTop = coords.top - rect.top + container.scrollTop - 6;
+            const rawLeft = coords.right - rect.left + container.scrollLeft + 8;
+            const maxLeft = Math.max(8, container.clientWidth - 40);
+            top = Math.max(8, rawTop);
+            left = Math.min(Math.max(8, rawLeft), maxLeft);
+          }
+        } catch {
+          // jsdom or unmounted view fallback
+          top = 16;
+          left = 16;
+        }
+      }
+
+      setSelectionAnchor({ text, top, left });
+    },
+    onBlur() {
+      setSelectionAnchor(null);
+    },
   });
 
   // Sync external chapter document loads (initial load, chapter switch, or post-suggestion reload)
@@ -141,8 +216,15 @@ export function ManuscriptPane({
     loadedSignatureRef.current = signature;
     setDirty(false);
     setLiveWordCount(countManuscriptWords(chapterDoc.content));
+    setSelectionAnchor(null);
     syncingRef.current = false;
   }, [editor, chapterDoc, activeDoc]);
+
+  useEffect(() => {
+    if (activeDoc.kind !== 'chapter') {
+      setSelectionAnchor(null);
+    }
+  }, [activeDoc]);
 
   // Push pending suggestions into ProseMirror decorations without altering chapter text
   useEffect(() => {
@@ -169,6 +251,17 @@ export function ManuscriptPane({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeDoc, chapterDoc, editor, onSaveChapter]);
+
+  const handleQuoteSelectionClick = () => {
+    if (!selectionAnchor || !chapterDoc || !onQuoteSelection) return;
+    onQuoteSelection({
+      id: makeQuoteId(),
+      chapterId: chapterDoc.meta.id,
+      chapterTitle: chapterDoc.meta.title,
+      text: selectionAnchor.text,
+    });
+    setSelectionAnchor(null);
+  };
 
   const handleManualSave = async () => {
     if (!editor || !chapterDoc) return;
@@ -564,7 +657,43 @@ export function ManuscriptPane({
         </AnimatePresence>
 
         {/* Main document surface */}
-        <div className="flex-1 overflow-y-auto px-8 py-8">
+        <div
+          ref={scrollContainerRef}
+          className="relative flex-1 overflow-y-auto px-8 py-8"
+        >
+          {/* Floating selection quote "+" button — animated outer layer touches opacity/scale/y only */}
+          <AnimatePresence>
+            {activeDoc.kind === 'chapter' &&
+              chapterDoc &&
+              onQuoteSelection &&
+              selectionAnchor && (
+                <motion.div
+                  key="selection-quote-btn"
+                  initial={{ opacity: 0, scale: 0.88, y: 4 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.9, y: 2 }}
+                  transition={QUOTE_BUTTON_SPRING}
+                  style={{
+                    top: selectionAnchor.top,
+                    left: selectionAnchor.left,
+                  }}
+                  className="absolute z-30"
+                >
+                  {/* Static shadow isolated on non-animated inner button */}
+                  <button
+                    type="button"
+                    title="引用到对话"
+                    aria-label="引用到对话"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleQuoteSelectionClick}
+                    className="flex h-7 w-7 items-center justify-center rounded-full border border-[#C6DAFF] bg-white text-[#2B5CE6] shadow-md transition-colors hover:border-[#2B5CE6] hover:bg-[#2B5CE6] hover:text-white"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </motion.div>
+              )}
+          </AnimatePresence>
+
           <div className="mx-auto max-w-[66ch]">
             {activeDoc.kind === 'chapter' ? (
               chapterDoc ? (

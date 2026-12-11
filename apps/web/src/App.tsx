@@ -27,6 +27,7 @@ import type {
 import { getSidecarBootstrap } from './lib/bridge';
 import { loadModelConfig } from './lib/model-config';
 import { SidecarClient } from './lib/sidecar-client';
+import { formatMessageWithQuotes, type TextQuote } from './lib/markdown';
 import { LaunchScreen } from './components/LaunchScreen';
 import { ChatPane, type UiChatMessage } from './components/ChatPane';
 import {
@@ -80,6 +81,8 @@ export function App() {
   const [writeContext, setWriteContext] = useState<WriteContextOptions>({
     includeOutline: true,
   });
+  const [quotes, setQuotes] = useState<TextQuote[]>([]);
+  const [composerFocusTick, setComposerFocusTick] = useState(0);
   const [suggestions, setSuggestions] = useState<ChapterSuggestion[]>([]);
   const [activeSuggestionId, setActiveSuggestionId] = useState<string | null>(
     null,
@@ -163,6 +166,7 @@ export function App() {
         setProject(info);
         setChapters(info.chapters);
         setMessages([]);
+        setQuotes([]);
         setSuggestions([]);
         setActiveSuggestionId(null);
         setDocUpdateNotice(null);
@@ -334,12 +338,36 @@ export function App() {
     setStreaming(false);
   }, []);
 
+  const handleAddQuote = useCallback((quote: TextQuote) => {
+    setQuotes((prev) => {
+      if (
+        prev.some(
+          (item) =>
+            item.chapterId === quote.chapterId && item.text === quote.text,
+        )
+      ) {
+        return prev;
+      }
+      return [...prev, quote];
+    });
+    setLayoutMode((prev) => (prev === 'focus-editor' ? 'split' : prev));
+    setComposerFocusTick((n) => n + 1);
+  }, []);
+
+  const handleRemoveQuote = useCallback((quoteId: string) => {
+    setQuotes((prev) => prev.filter((item) => item.id !== quoteId));
+  }, []);
+
+  const handleClearQuotes = useCallback(() => {
+    setQuotes([]);
+  }, []);
+
   const handlePreviewContext = useCallback(
     async (draftText: string) => {
       if (!client) {
         throw new Error('Sidecar 客户端尚未就绪。');
       }
-      const trimmedDraft = draftText.trim();
+      const composedDraft = formatMessageWithQuotes(draftText, quotes);
       const previewMessages = [
         ...messages.map((m) => ({
           id: m.id,
@@ -347,12 +375,12 @@ export function App() {
           content: m.content,
           createdAt: m.createdAt,
         })),
-        ...(trimmedDraft
+        ...(composedDraft
           ? [
               {
                 id: 'draft-preview',
                 role: 'user' as const,
-                content: trimmedDraft,
+                content: composedDraft,
               },
             ]
           : []),
@@ -367,17 +395,21 @@ export function App() {
         ...(chatMode === 'write' ? { writeContext } : {}),
       });
     },
-    [activeDoc, chatMode, client, messages, writeContext],
+    [activeDoc, chatMode, client, messages, quotes, writeContext],
   );
 
   const handleSendChat = useCallback(
     async (text: string) => {
+      const composedContent = formatMessageWithQuotes(text, quotes);
+      if (!composedContent) return;
+
       const userMsg: UiChatMessage = {
         id: makeId('user'),
         role: 'user',
-        content: text,
+        content: composedContent,
         createdAt: new Date().toISOString(),
       };
+      setQuotes([]);
       const assistantId = makeId('assistant');
       const assistantStub: UiChatMessage = {
         id: assistantId,
@@ -574,6 +606,7 @@ export function App() {
       client,
       messages,
       modelConfig,
+      quotes,
       refreshReferenceDocs,
       writeContext,
     ],
@@ -746,11 +779,15 @@ export function App() {
                   chatMode={chatMode}
                   writeContext={writeContext}
                   wikiDocs={wikiDocs}
+                  quotes={quotes}
+                  composerFocusTick={composerFocusTick}
                   activeChapterTitle={activeChapterTitle}
                   hasActiveChapter={activeDoc.kind === 'chapter' && chapterDoc !== null}
                   modelConfig={modelConfig}
                   onChatModeChange={setChatMode}
                   onWriteContextChange={setWriteContext}
+                  onRemoveQuote={handleRemoveQuote}
+                  onClearQuotes={handleClearQuotes}
                   onSend={handleSendChat}
                   onAbort={handleAbortChat}
                   onPreviewContext={handlePreviewContext}
@@ -777,6 +814,7 @@ export function App() {
                   onSaveChapter={handleSaveChapter}
                   onApplySuggestion={handleApplySuggestion}
                   onCreateChapter={handleCreateChapter}
+                  onQuoteSelection={handleAddQuote}
                 />
               </div>
             )}
