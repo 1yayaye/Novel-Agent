@@ -5,6 +5,8 @@ import {
   ChapterMetaSchema,
   ChapterSuggestionSchema,
   ChatRequestSchema,
+  ContextPreviewRequestSchema,
+  ContextPreviewResponseSchema,
   CreateChapterRequestSchema,
   HealthResponseSchema,
   OutlineDocSchema,
@@ -18,6 +20,8 @@ import {
   type ChapterMeta,
   type ChapterSuggestion,
   type ChatRequest,
+  type ContextPreviewRequest,
+  type ContextPreviewResponse,
   type CreateChapterRequest,
   type HealthResponse,
   type OutlineDoc,
@@ -67,6 +71,9 @@ export type CreateChapterResult = {
 };
 
 export type ChatRequestInput = z.input<typeof ChatRequestSchema>;
+export type ContextPreviewRequestInput = z.input<
+  typeof ContextPreviewRequestSchema
+>;
 
 export interface SidecarClientOptions {
   fetchImpl?: typeof fetch;
@@ -263,6 +270,20 @@ export class SidecarClient {
     return this.requestJson('/audit', z.array(AuditEntrySchema), {
       method: 'GET',
     });
+  }
+
+  async previewContext(
+    req: ContextPreviewRequestInput | ContextPreviewRequest,
+  ): Promise<ContextPreviewResponse> {
+    const validatedReq = ContextPreviewRequestSchema.parse(req);
+    return this.requestJson(
+      '/context/preview',
+      ContextPreviewResponseSchema,
+      {
+        method: 'POST',
+        body: JSON.stringify(validatedReq),
+      },
+    );
   }
 
   async abortChat(sessionId: string): Promise<void> {

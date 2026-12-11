@@ -1,4 +1,13 @@
-import type { ChatMessage, ChatRequest, WikiDoc } from '@novel-agent/protocol';
+import {
+  ContextPreviewResponseSchema,
+  ContextPreviewSectionSchema,
+  type ChatMessage,
+  type ChatMode,
+  type ContextPreviewResponse,
+  type ContextPreviewSection,
+  type WikiDoc,
+  type WriteContextOptions,
+} from '@novel-agent/protocol';
 import type { ProjectStore } from '../storage/project-store.js';
 
 const DEFAULT_MAX_CHAPTER_CHARS = 12_000;
@@ -18,97 +27,262 @@ const WRITE_BASE_SYSTEM_PROMPT = [
   'Respect all rules in RULES.md, stay faithful to character settings and outline continuity, and output clean story prose without tool-call narration or meta commentary unless explicitly asked.',
 ].join('\n');
 
-export interface AssembledPrompt {
+export interface AssembleContextInput {
+  mode: ChatMode;
+  messages: ChatMessage[];
+  activeChapterId?: string;
+  writeContext?: WriteContextOptions;
+}
+
+export interface AssembledContext {
+  /** Validated preview payload shared identically by POST /context/preview and ChatEngine.runChat. */
+  preview: ContextPreviewResponse;
+  /** Exact system prompt sent to streamText. */
   system: string;
   /** Transparent message list for AuditEntry (includes assembled system/context + user messages; never contains API keys). */
   auditMessages: ChatMessage[];
 }
 
 /**
- * Deep module responsible for assembling runtime prompts:
+ * Single source of truth for runtime prompt assembly across both `POST /context/preview`
+ * and `ChatEngine.runChat`:
  * - Auto-injects project `RULES.md` in both `agent` and `write` modes.
- * - In `write` mode, deterministically builds ordered context:
- *   1) RULES.md
- *   2) outline.md (unless `includeOutline === false`)
- *   3) wiki docs (explicit `wikiPaths` or auto-matched against active chapter + user prompt)
- *   4) previous chapter tail (~1,500 chars, unless `includePrevChapterTail === false`) + active chapter tail
+ * - In `write` mode, deterministically builds ordered sections:
+ *   1) system instructions
+ *   2) RULES.md
+ *   3) outline.md (unless `includeOutline === false`)
+ *   4) wiki docs (explicit `wikiPaths` or auto-matched against active chapter + user prompt)
+ *   5) previous chapter tail (~1,500 chars, unless `includePrevChapterTail === false`)
+ *   6) active chapter tail (`maxChapterChars ?? 12000`)
  */
 export class ContextAssembler {
-  static assembleAgentPrompt(req: ChatRequest, store: ProjectStore): AssembledPrompt {
-    const sections: string[] = [AGENT_BASE_SYSTEM_PROMPT];
+  static assemble(input: AssembleContextInput, store: ProjectStore): AssembledContext {
+    return input.mode === 'write'
+      ? assembleWriteContext(input, store)
+      : assembleAgentContext(input, store);
+  }
+}
 
-    const rules = store.getRules();
-    if (rules) {
-      sections.push(`## Project Rules (RULES.md)\n\n${rules}`);
-    }
+function assembleAgentContext(
+  input: AssembleContextInput,
+  store: ProjectStore,
+): AssembledContext {
+  const sections: ContextPreviewSection[] = [
+    makeSection({
+      id: 'system-base',
+      label: 'Agent 系统指令',
+      kind: 'system',
+      content: AGENT_BASE_SYSTEM_PROMPT,
+    }),
+  ];
 
-    if (req.activeChapterId) {
-      sections.push(`Active chapter currently open in editor: ${req.activeChapterId}`);
-    }
-
-    const system = sections.join('\n\n');
-    return {
-      system,
-      auditMessages: buildAuditMessages(system, req.messages),
-    };
+  const rules = store.getRules();
+  if (rules) {
+    sections.push(
+      makeSection({
+        id: 'rules',
+        label: '创作规则（RULES.md）',
+        kind: 'rules',
+        path: 'RULES.md',
+        content: `## Project Rules (RULES.md)\n\n${rules}`,
+      }),
+    );
   }
 
-  static assembleWritePrompt(req: ChatRequest, store: ProjectStore): AssembledPrompt {
-    const opts = req.writeContext;
-    const sections: string[] = [WRITE_BASE_SYSTEM_PROMPT];
-
-    // 1) RULES.md (always injected when present)
-    const rules = store.getRules();
-    if (rules) {
-      sections.push(`## 创作规则（RULES.md）\n\n${rules}`);
-    }
-
-    // 2) outline.md (included by default unless explicitly false)
-    if (opts?.includeOutline !== false) {
-      const outline = store.getOutline();
-      if (outline.content.trim().length > 0) {
-        sections.push(`## 全书大纲（outline.md）\n\n${outline.content.trim()}`);
-      }
-    }
-
-    // Resolve active & previous chapters upfront so wiki auto-matching can inspect active chapter
-    const chapters = store.listChapters();
-    const activeIndex = req.activeChapterId
-      ? chapters.findIndex((c) => c.id === req.activeChapterId)
-      : -1;
-    const activeChapter = activeIndex >= 0 ? store.getChapter(chapters[activeIndex]!.id) : null;
-    const prevChapter =
-      activeIndex > 0 && opts?.includePrevChapterTail !== false
-        ? store.getChapter(chapters[activeIndex - 1]!.id)
-        : null;
-
-    // 3) wiki/**/*.md (explicit wikiPaths OR auto-matched)
-    const wikiDocs = selectWikiDocs(store, opts?.wikiPaths, activeChapter?.content ?? '', req.messages);
-    if (wikiDocs.length > 0) {
-      const renderedWiki = wikiDocs
-        .map((doc) => `### ${doc.title}（wiki/${doc.path}）\n\n${doc.content.trim()}`)
-        .join('\n\n---\n\n');
-      sections.push(`## 相关设定卡（wiki）\n\n${renderedWiki}`);
-    }
-
-    // 4) Previous chapter tail (~1,500 chars) + current chapter tail (default 12,000 chars)
-    if (prevChapter && prevChapter.content.trim().length > 0) {
-      const tail = sliceTail(prevChapter.content.trim(), DEFAULT_PREV_CHAPTER_TAIL_CHARS);
-      sections.push(`## 上一章尾部衔接（${prevChapter.meta.title}）\n\n${tail}`);
-    }
-
-    if (activeChapter && activeChapter.content.trim().length > 0) {
-      const maxChars = opts?.maxChapterChars ?? DEFAULT_MAX_CHAPTER_CHARS;
-      const chapterBody = sliceTail(activeChapter.content.trim(), maxChars);
-      sections.push(`## 当前章节正文（${activeChapter.meta.title}）\n\n${chapterBody}`);
-    }
-
-    const system = sections.join('\n\n');
-    return {
-      system,
-      auditMessages: buildAuditMessages(system, req.messages),
-    };
+  if (input.activeChapterId) {
+    const activeMeta = store.listChapters().find((c) => c.id === input.activeChapterId);
+    sections.push(
+      makeSection({
+        id: 'active-chapter-ref',
+        label: activeMeta ? `当前打开章节：${activeMeta.title}` : `当前打开章节：${input.activeChapterId}`,
+        kind: 'system',
+        path: activeMeta ? `chapters/${activeMeta.filename}` : undefined,
+        content: `Active chapter currently open in editor: ${input.activeChapterId}`,
+      }),
+    );
   }
+
+  return finalizeAssembledContext('agent', sections, [], input.messages);
+}
+
+function assembleWriteContext(
+  input: AssembleContextInput,
+  store: ProjectStore,
+): AssembledContext {
+  const opts = input.writeContext;
+  const sections: ContextPreviewSection[] = [
+    makeSection({
+      id: 'system-base',
+      label: '写作模式系统指令',
+      kind: 'system',
+      content: WRITE_BASE_SYSTEM_PROMPT,
+    }),
+  ];
+
+  // 1) RULES.md (always injected when present)
+  const rules = store.getRules();
+  if (rules) {
+    sections.push(
+      makeSection({
+        id: 'rules',
+        label: '创作规则（RULES.md）',
+        kind: 'rules',
+        path: 'RULES.md',
+        content: `## 创作规则（RULES.md）\n\n${rules}`,
+      }),
+    );
+  }
+
+  // 2) outline.md (included by default unless explicitly false)
+  if (opts?.includeOutline !== false) {
+    const outline = store.getOutline();
+    if (outline.content.trim().length > 0) {
+      sections.push(
+        makeSection({
+          id: 'outline',
+          label: '全书大纲（outline.md）',
+          kind: 'outline',
+          path: 'outline.md',
+          content: `## 全书大纲（outline.md）\n\n${outline.content.trim()}`,
+        }),
+      );
+    }
+  }
+
+  // Resolve active & previous chapters upfront so wiki auto-matching can inspect active chapter
+  const chapters = store.listChapters();
+  const activeIndex = input.activeChapterId
+    ? chapters.findIndex((c) => c.id === input.activeChapterId)
+    : -1;
+  const activeChapter = activeIndex >= 0 ? store.getChapter(chapters[activeIndex]!.id) : null;
+  const prevChapter =
+    activeIndex > 0 && opts?.includePrevChapterTail !== false
+      ? store.getChapter(chapters[activeIndex - 1]!.id)
+      : null;
+
+  // 3) wiki/**/*.md (explicit wikiPaths OR auto-matched)
+  const wikiDocs = selectWikiDocs(
+    store,
+    opts?.wikiPaths,
+    activeChapter?.content ?? '',
+    input.messages,
+  );
+  const matchedWikiPaths: string[] = [];
+  for (const doc of wikiDocs) {
+    const fullRelPath = `wiki/${doc.path}`;
+    matchedWikiPaths.push(fullRelPath);
+    sections.push(
+      makeSection({
+        id: `wiki:${doc.path}`,
+        label: `设定卡：${doc.title}`,
+        kind: 'wiki',
+        path: fullRelPath,
+        content: `## 相关设定卡：${doc.title}（${fullRelPath}）\n\n${doc.content.trim()}`,
+      }),
+    );
+  }
+
+  // 4) Previous chapter tail (~1,500 chars) + current chapter tail (default 12,000 chars)
+  if (prevChapter && prevChapter.content.trim().length > 0) {
+    const tail = sliceTail(prevChapter.content.trim(), DEFAULT_PREV_CHAPTER_TAIL_CHARS);
+    sections.push(
+      makeSection({
+        id: 'prev-chapter',
+        label: `上一章尾部衔接：${prevChapter.meta.title}`,
+        kind: 'prev-chapter',
+        path: `chapters/${prevChapter.meta.filename}`,
+        content: `## 上一章尾部衔接（${prevChapter.meta.title}）\n\n${tail}`,
+      }),
+    );
+  }
+
+  if (activeChapter && activeChapter.content.trim().length > 0) {
+    const maxChars = opts?.maxChapterChars ?? DEFAULT_MAX_CHAPTER_CHARS;
+    const chapterBody = sliceTail(activeChapter.content.trim(), maxChars);
+    sections.push(
+      makeSection({
+        id: 'active-chapter',
+        label: `当前章节正文：${activeChapter.meta.title}`,
+        kind: 'chapter',
+        path: `chapters/${activeChapter.meta.filename}`,
+        content: `## 当前章节正文（${activeChapter.meta.title}）\n\n${chapterBody}`,
+      }),
+    );
+  }
+
+  return finalizeAssembledContext('write', sections, matchedWikiPaths, input.messages);
+}
+
+function finalizeAssembledContext(
+  mode: ChatMode,
+  sections: ContextPreviewSection[],
+  matchedWikiPaths: string[],
+  messages: ChatMessage[],
+): AssembledContext {
+  const systemPrompt = sections.map((s) => s.content).join('\n\n');
+  const messageChars = messages.reduce((sum, m) => sum + m.content.length, 0);
+  const totalChars = systemPrompt.length + messageChars;
+  const estimatedTokens =
+    estimateMixedTokens(systemPrompt) +
+    messages.reduce((sum, m) => sum + estimateMixedTokens(m.content), 0);
+
+  const preview = ContextPreviewResponseSchema.parse({
+    mode,
+    systemPrompt,
+    sections,
+    matchedWikiPaths,
+    messages,
+    totalChars,
+    estimatedTokens,
+  });
+
+  return {
+    preview,
+    system: systemPrompt,
+    auditMessages: buildAuditMessages(systemPrompt, messages),
+  };
+}
+
+function makeSection(input: {
+  id: string;
+  label: string;
+  kind: ContextPreviewSection['kind'];
+  path?: string;
+  content: string;
+}): ContextPreviewSection {
+  return ContextPreviewSectionSchema.parse({
+    id: input.id,
+    label: input.label,
+    kind: input.kind,
+    path: input.path,
+    chars: input.content.length,
+    content: input.content,
+  });
+}
+
+/**
+ * Estimates tokens for mixed Chinese/English prose:
+ * CJK ideographs & fullwidth punctuation ~0.65 tokens/char; ASCII/other ~0.25 tokens/char.
+ */
+export function estimateMixedTokens(text: string): number {
+  if (!text) {
+    return 0;
+  }
+  let cjkCount = 0;
+  let otherCount = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    const isCjk =
+      (code >= 0x3000 && code <= 0x303f) ||
+      (code >= 0x4e00 && code <= 0x9fff) ||
+      (code >= 0xff00 && code <= 0xffef);
+    if (isCjk) {
+      cjkCount += 1;
+    } else {
+      otherCount += 1;
+    }
+  }
+  return Math.ceil(cjkCount * 0.65 + otherCount * 0.25);
 }
 
 function selectWikiDocs(
@@ -132,7 +306,6 @@ function selectWikiDocs(
     return allWiki.filter((doc) => normalizedTargets.has(doc.path));
   }
 
-  // Auto-match by title, primary name before punctuation, or filename stem
   const latestUserText = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
   const corpus = `${activeChapterContent}\n${latestUserText}`.toLowerCase();
   if (!corpus.trim()) {
@@ -156,19 +329,16 @@ function extractMatchKeys(doc: WikiDoc): string[] {
 
   addKey(doc.title);
 
-  // Split out primary name before parenthetical / subtitle delimiters, e.g. "刘备（字玄德）" -> "刘备"
   const primary = doc.title.split(/[（(：:—\-|｜]/)[0];
   if (primary) {
     addKey(primary);
   }
 
-  // Also capture courtesy name / alias inside parentheses like "（字玄德）" -> "玄德"
   const courtesyMatch = doc.title.match(/[（(]字([^）)，,、\s]{1,4})/);
   if (courtesyMatch?.[1]) {
     addKey(courtesyMatch[1]);
   }
 
-  // Filename stem (e.g. "lin-yuan" or "霜月剑诀")
   const filename = doc.path.split('/').pop() ?? '';
   const stem = filename.endsWith('.md') ? filename.slice(0, -3) : filename;
   if (stem && stem !== 'setting' && stem !== 'index' && stem !== 'readme') {

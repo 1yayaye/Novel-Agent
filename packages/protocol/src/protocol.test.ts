@@ -6,6 +6,9 @@ import {
   ChapterSuggestionSchema,
   ChatModeSchema,
   ChatRequestSchema,
+  ContextPreviewRequestSchema,
+  ContextPreviewResponseSchema,
+  ContextPreviewSectionSchema,
   CreateChapterRequestSchema,
   DocEntrySchema,
   HealthResponseSchema,
@@ -309,6 +312,64 @@ describe('model, chat, audit & SSE event schemas', () => {
       SseEventSchema.safeParse({
         type: 'doc-updated',
         targetPath: 'outline.md',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('validates context preview request, sections, and response', () => {
+    const defaultReq = ContextPreviewRequestSchema.parse({ messages: [] });
+    expect(defaultReq.mode).toBe('write');
+    expect(defaultReq.messages).toEqual([]);
+
+    const fullReq = ContextPreviewRequestSchema.parse({
+      mode: 'agent',
+      messages: [{ id: 'm1', role: 'user', content: '续写本段' }],
+      activeChapterId: '001-chapter',
+      writeContext: { includeOutline: true, maxChapterChars: 6000 },
+    });
+    expect(fullReq.mode).toBe('agent');
+
+    const kinds = ['rules', 'outline', 'wiki', 'prev-chapter', 'chapter', 'system'] as const;
+    const sections = kinds.map((kind, i) =>
+      ContextPreviewSectionSchema.parse({
+        id: `sec-${i}`,
+        label: `Section ${kind}`,
+        kind,
+        path: kind === 'system' ? undefined : `${kind}.md`,
+        chars: 120,
+        content: '预览内容',
+      }),
+    );
+    expect(sections).toHaveLength(6);
+
+    expect(
+      ContextPreviewSectionSchema.safeParse({
+        id: 'bad',
+        label: 'Bad',
+        kind: 'unknown',
+        chars: 10,
+        content: '',
+      }).success,
+    ).toBe(false);
+
+    const preview = ContextPreviewResponseSchema.parse({
+      mode: 'write',
+      systemPrompt: '你是小说写作助手',
+      sections,
+      matchedWikiPaths: ['wiki/characters/liu-bei.md'],
+      messages: [
+        { id: 'sys', role: 'system', content: '你是小说写作助手' },
+        { id: 'u1', role: 'user', content: '续写本段' },
+      ],
+      totalChars: 720,
+      estimatedTokens: 360,
+    });
+    expect(preview.estimatedTokens).toBe(360);
+
+    expect(
+      ContextPreviewResponseSchema.safeParse({
+        ...preview,
+        estimatedTokens: -1,
       }).success,
     ).toBe(false);
   });

@@ -17,7 +17,12 @@ export {
 } from './storage/project-store.js';
 export { IndexDb, type SearchHit } from './storage/index-db.js';
 export { ChatEngine, MAX_TOOL_OUTPUT_CHARS } from './agent/chat-engine.js';
-export { ContextAssembler, type AssembledPrompt } from './agent/context-assembler.js';
+export {
+  ContextAssembler,
+  estimateMixedTokens,
+  type AssembleContextInput,
+  type AssembledContext,
+} from './agent/context-assembler.js';
 export { resolveLanguageModel, type ModelResolver } from './agent/model-factory.js';
 
 /**

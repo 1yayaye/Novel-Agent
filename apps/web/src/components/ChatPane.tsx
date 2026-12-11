@@ -6,6 +6,7 @@ import {
   Brain,
   Check,
   ChevronDown,
+  Eye,
   FileDiff,
   FilePlus2,
   Library,
@@ -19,11 +20,13 @@ import {
 import type {
   ChapterSuggestion,
   ChatMode,
+  ContextPreviewResponse,
   ModelProviderConfig,
   ToolCallRecord,
   WikiDoc,
   WriteContextOptions,
 } from '@novel-agent/protocol';
+import { ContextPreviewDialog } from './ContextPreviewDialog';
 
 export interface UiChatMessage {
   id: string;
@@ -52,6 +55,7 @@ export interface ChatPaneProps {
   onWriteContextChange: (next: WriteContextOptions) => void;
   onSend: (text: string) => Promise<void>;
   onAbort: () => void;
+  onPreviewContext?: (draftText: string) => Promise<ContextPreviewResponse>;
   onAppendToChapter: (messageId: string, content: string) => Promise<void>;
   onJumpToSuggestion: (suggestion: ChapterSuggestion) => void;
   onOpenSettings: () => void;
@@ -217,12 +221,18 @@ export function ChatPane({
   onWriteContextChange,
   onSend,
   onAbort,
+  onPreviewContext,
   onAppendToChapter,
   onJumpToSuggestion,
   onOpenSettings,
 }: ChatPaneProps) {
   const [draft, setDraft] = useState('');
   const [wikiPickerOpen, setWikiPickerOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewData, setPreviewData] =
+    useState<ContextPreviewResponse | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [appendingId, setAppendingId] = useState<string | null>(null);
   const [appendErrorId, setAppendErrorId] = useState<{
     id: string;
@@ -239,6 +249,33 @@ export function ChatPane({
     if (!text || streaming) return;
     setDraft('');
     await onSend(text);
+  };
+
+  const fetchPreview = async (draftSnapshot: string) => {
+    if (!onPreviewContext) return;
+    setPreviewLoading(true);
+    setPreviewError(null);
+    try {
+      const res = await onPreviewContext(draftSnapshot);
+      setPreviewData(res);
+    } catch (err) {
+      setPreviewError(
+        err instanceof Error ? err.message : '无法加载上下文预览。',
+      );
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleOpenPreview = () => {
+    setPreviewOpen(true);
+    setPreviewData(null);
+    void fetchPreview(draft);
+  };
+
+  const handleConfirmSendFromPreview = () => {
+    setPreviewOpen(false);
+    void submit();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -472,13 +509,26 @@ export function ChatPane({
             })}
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="shrink-0 rounded bg-[#EEF1F5] px-2 py-0.5 font-mono text-[11px] text-[#18202C] transition-colors hover:bg-[#DCE2EC]"
-          >
-            {modelConfig.provider} / {modelConfig.model}
-          </button>
+          <div className="flex items-center gap-1.5">
+            {onPreviewContext && (
+              <button
+                type="button"
+                onClick={handleOpenPreview}
+                className="inline-flex items-center gap-1 rounded-md border border-[#DCE2EC] bg-white px-2 py-1 text-[11px] font-medium text-[#546175] transition-colors hover:border-[#2B5CE6] hover:text-[#2B5CE6]"
+              >
+                <Eye className="h-3 w-3" />
+                <span>预览上下文</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="shrink-0 rounded bg-[#EEF1F5] px-2 py-0.5 font-mono text-[11px] text-[#18202C] transition-colors hover:bg-[#DCE2EC]"
+            >
+              {modelConfig.provider} / {modelConfig.model}
+            </button>
+          </div>
         </div>
 
         {/* Lightweight write-mode context bar */}
@@ -618,6 +668,20 @@ export function ChatPane({
           </div>
         </div>
       </div>
+
+      {onPreviewContext && (
+        <ContextPreviewDialog
+          open={previewOpen}
+          onOpenChange={setPreviewOpen}
+          preview={previewData}
+          loading={previewLoading}
+          error={previewError}
+          hasDraft={draft.trim().length > 0}
+          streaming={streaming}
+          onRefresh={() => void fetchPreview(draft)}
+          onConfirmSend={handleConfirmSendFromPreview}
+        />
+      )}
     </section>
   );
 }

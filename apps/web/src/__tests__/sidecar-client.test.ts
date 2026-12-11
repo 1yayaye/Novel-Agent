@@ -220,4 +220,50 @@ describe('SidecarClient', () => {
     expect(created.meta.id).toBe('002-chapter');
     expect(created.chapter?.content).toContain('第二章 新起点');
   });
+
+  it('calls POST /context/preview with Bearer auth and validates response', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      expect(String(input)).toBe('http://127.0.0.1:4317/context/preview');
+      expect(init?.method).toBe('POST');
+      const headers = new Headers(init?.headers);
+      expect(headers.get('Authorization')).toBe('Bearer test-secret-token');
+      expect(JSON.parse(String(init?.body ?? '{}'))).toEqual({
+        mode: 'write',
+        messages: [{ id: 'draft-preview', role: 'user', content: '续写一段' }],
+        activeChapterId: '001-chapter',
+        writeContext: { includeOutline: true },
+      });
+      return new Response(
+        JSON.stringify({
+          mode: 'write',
+          systemPrompt: '写作系统提示',
+          sections: [
+            {
+              id: 'sec-outline',
+              label: '全书大纲',
+              kind: 'outline',
+              path: 'outline.md',
+              chars: 120,
+              content: '# 大纲内容',
+            },
+          ],
+          matchedWikiPaths: ['characters/lin-yan.md'],
+          messages: [{ id: 'draft-preview', role: 'user', content: '续写一段' }],
+          totalChars: 124,
+          estimatedTokens: 86,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const client = new SidecarClient(BOOTSTRAP, { fetchImpl: fetchMock });
+    const preview = await client.previewContext({
+      mode: 'write',
+      messages: [{ id: 'draft-preview', role: 'user', content: '续写一段' }],
+      activeChapterId: '001-chapter',
+      writeContext: { includeOutline: true },
+    });
+    expect(preview.estimatedTokens).toBe(86);
+    expect(preview.matchedWikiPaths).toEqual(['characters/lin-yan.md']);
+  });
 });

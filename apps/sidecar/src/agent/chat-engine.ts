@@ -93,10 +93,15 @@ export class ChatEngine {
     try {
       store.saveChatMessages(req.sessionId, req.messages);
 
-      const assembled =
-        mode === 'write'
-          ? ContextAssembler.assembleWritePrompt(req, store)
-          : ContextAssembler.assembleAgentPrompt(req, store);
+      const assembled = ContextAssembler.assemble(
+        {
+          mode,
+          messages: req.messages,
+          activeChapterId: req.activeChapterId,
+          writeContext: req.writeContext,
+        },
+        store,
+      );
       auditMessages = assembled.auditMessages;
 
       const model = this.modelResolver(req.modelConfig);

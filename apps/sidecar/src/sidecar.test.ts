@@ -6,6 +6,7 @@ import { MockLanguageModelV1, simulateReadableStream } from 'ai/test';
 import {
   AuditEntrySchema,
   ChapterDocSchema,
+  ContextPreviewResponseSchema,
   HealthResponseSchema,
   ProjectInfoSchema,
   UndoResultSchema,
@@ -1286,5 +1287,158 @@ describe('@novel-agent/sidecar', () => {
     expect(sys2).not.toContain('第一章结尾关键句'); // prev tail excluded
     expect(sys2).toContain('南疆药师'); // explicitly pinned wiki included
     expect(sys2).not.toContain('手持霜月剑的年轻剑修'); // non-pinned wiki excluded
+  });
+
+  it('POST /context/preview enforces auth, previews write (auto & pinned wiki) and agent modes, and matches runChat systemPrompt identically', async () => {
+    const projectDir = createTempDir();
+    cleanupDirs.push(projectDir);
+
+    const capturedSystems: string[] = [];
+    const mockModel = new MockLanguageModelV1({
+      doStream: async (options) => {
+        const sysMsg = options.prompt.find((p) => p.role === 'system');
+        capturedSystems.push(sysMsg && typeof sysMsg.content === 'string' ? sysMsg.content : '');
+        return {
+          stream: simulateReadableStream({
+            chunks: [
+              { type: 'text-delta', textDelta: '测试响应。' },
+              {
+                type: 'finish',
+                finishReason: 'stop',
+                usage: { promptTokens: 50, completionTokens: 5 },
+              },
+            ],
+          }),
+          rawCall: { rawPrompt: null, rawSettings: {} },
+        };
+      },
+    });
+
+    const srv = await bootServer(mockModel);
+
+    // Unauthenticated POST /context/preview -> 401
+    const unauthPreview = await fetch(`${srv.baseUrl}/context/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'write', messages: [] }),
+    });
+    expect(unauthPreview.status).toBe(401);
+
+    await fetch(`${srv.baseUrl}/project/open`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ path: projectDir }),
+    });
+
+    const store = srv.getProjectStore()!;
+    store.writeDoc('RULES.md', '# 写作铁律\n\n保持古典白话质感。\n');
+    store.writeDoc('outline.md', '# 大纲\n\n虎牢关大战在即。\n');
+    store.writeDoc('wiki/characters/guan-yu.md', '# 关羽（字云长）\n\n手持青龙偃月刀。\n');
+    store.writeDoc('wiki/characters/diao-chan.md', '# 貂蝉\n\n司徒王允义女。\n');
+    store.saveChapter('001-chapter', '# 第一章\n\n桃园结义，誓同生死。\n');
+    store.createChapter({
+      title: '第二章 虎牢关前',
+      content: '# 第二章 虎牢关前\n\n关羽策马而出，刀锋映雪。\n',
+    });
+
+    // 1) Write mode preview with auto-matched wiki + verify byte-for-byte identity with runChat
+    const writeMessages = [{ id: 'p1', role: 'user' as const, content: '继续写关羽迎战' }];
+    const previewWriteRes = await fetch(`${srv.baseUrl}/context/preview`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        mode: 'write',
+        activeChapterId: '002-chapter',
+        messages: writeMessages,
+      }),
+    });
+    expect(previewWriteRes.status).toBe(200);
+    const previewWrite = ContextPreviewResponseSchema.parse(await previewWriteRes.json());
+
+    expect(previewWrite.mode).toBe('write');
+    expect(previewWrite.matchedWikiPaths).toEqual(['wiki/characters/guan-yu.md']);
+    expect(previewWrite.sections.map((s) => s.kind)).toEqual([
+      'system',
+      'rules',
+      'outline',
+      'wiki',
+      'prev-chapter',
+      'chapter',
+    ]);
+    expect(previewWrite.totalChars).toBe(
+      previewWrite.systemPrompt.length + writeMessages[0]!.content.length,
+    );
+    expect(previewWrite.estimatedTokens).toBeGreaterThan(0);
+
+    // Run actual POST /chat with identical parameters and assert identical systemPrompt
+    const chatWriteRes = await fetch(`${srv.baseUrl}/chat`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        sessionId: 'sess-preview-parity-write',
+        mode: 'write',
+        activeChapterId: '002-chapter',
+        messages: writeMessages,
+        modelConfig: { provider: 'openai-compatible', model: 'mock-writer' },
+      }),
+    });
+    expect(chatWriteRes.status).toBe(200);
+    await chatWriteRes.text();
+    expect(capturedSystems[0]).toBe(previewWrite.systemPrompt);
+
+    // 2) Write mode preview with explicit wikiPaths + disabled outline & prev-chapter
+    const previewPinnedRes = await fetch(`${srv.baseUrl}/context/preview`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        mode: 'write',
+        activeChapterId: '002-chapter',
+        writeContext: {
+          includeOutline: false,
+          includePrevChapterTail: false,
+          wikiPaths: ['characters/diao-chan.md'],
+        },
+        messages: writeMessages,
+      }),
+    });
+    expect(previewPinnedRes.status).toBe(200);
+    const previewPinned = ContextPreviewResponseSchema.parse(await previewPinnedRes.json());
+    expect(previewPinned.matchedWikiPaths).toEqual(['wiki/characters/diao-chan.md']);
+    expect(previewPinned.sections.map((s) => s.kind)).toEqual(['system', 'rules', 'wiki', 'chapter']);
+
+    // 3) Agent mode preview (includes RULES.md) + verify byte-for-byte identity with runChat
+    const agentMessages = [{ id: 'a1', role: 'user' as const, content: '帮我检查本章设定冲突' }];
+    const previewAgentRes = await fetch(`${srv.baseUrl}/context/preview`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        mode: 'agent',
+        activeChapterId: '002-chapter',
+        messages: agentMessages,
+      }),
+    });
+    expect(previewAgentRes.status).toBe(200);
+    const previewAgent = ContextPreviewResponseSchema.parse(await previewAgentRes.json());
+    expect(previewAgent.mode).toBe('agent');
+    expect(previewAgent.matchedWikiPaths).toEqual([]);
+    expect(previewAgent.sections.some((s) => s.kind === 'rules' && s.path === 'RULES.md')).toBe(
+      true,
+    );
+    expect(previewAgent.systemPrompt).toContain('保持古典白话质感');
+
+    const chatAgentRes = await fetch(`${srv.baseUrl}/chat`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        sessionId: 'sess-preview-parity-agent',
+        mode: 'agent',
+        activeChapterId: '002-chapter',
+        messages: agentMessages,
+        modelConfig: { provider: 'openai-compatible', model: 'mock-agent' },
+      }),
+    });
+    expect(chatAgentRes.status).toBe(200);
+    await chatAgentRes.text();
+    expect(capturedSystems[1]).toBe(previewAgent.systemPrompt);
   });
 });

@@ -64,6 +64,49 @@ export const ChatRequestSchema = z.object({
 });
 export type ChatRequest = z.infer<typeof ChatRequestSchema>;
 
+export const ContextPreviewSectionKindSchema = z.enum([
+  'rules',
+  'outline',
+  'wiki',
+  'prev-chapter',
+  'chapter',
+  'system',
+]);
+export type ContextPreviewSectionKind = z.infer<
+  typeof ContextPreviewSectionKindSchema
+>;
+
+export const ContextPreviewSectionSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  kind: ContextPreviewSectionKindSchema,
+  path: z.string().min(1).optional(),
+  chars: z.number().int().nonnegative(),
+  content: z.string(),
+});
+export type ContextPreviewSection = z.infer<typeof ContextPreviewSectionSchema>;
+
+export const ContextPreviewRequestSchema = z.object({
+  mode: ChatModeSchema.default('write'),
+  messages: z.array(ChatMessageSchema),
+  activeChapterId: z.string().min(1).optional(),
+  writeContext: WriteContextOptionsSchema.optional(),
+});
+export type ContextPreviewRequest = z.infer<typeof ContextPreviewRequestSchema>;
+
+export const ContextPreviewResponseSchema = z.object({
+  mode: ChatModeSchema,
+  systemPrompt: z.string(),
+  sections: z.array(ContextPreviewSectionSchema),
+  matchedWikiPaths: z.array(z.string()),
+  messages: z.array(ChatMessageSchema),
+  totalChars: z.number().int().nonnegative(),
+  estimatedTokens: z.number().int().nonnegative(),
+});
+export type ContextPreviewResponse = z.infer<
+  typeof ContextPreviewResponseSchema
+>;
+
 export const SseEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('text-delta'),

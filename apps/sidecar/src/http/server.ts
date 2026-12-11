@@ -5,12 +5,14 @@ import { z } from 'zod';
 import {
   ApplySuggestionRequestSchema,
   ChatRequestSchema,
+  ContextPreviewRequestSchema,
   CreateChapterRequestSchema,
   HealthResponseSchema,
   encodeSseEvent,
   type SseEvent,
 } from '@novel-agent/protocol';
 import { ChatEngine } from '../agent/chat-engine.js';
+import { ContextAssembler } from '../agent/context-assembler.js';
 import type { ModelResolver } from '../agent/model-factory.js';
 import {
   ConflictError,
@@ -190,6 +192,15 @@ export async function startSidecarServer(
     if (method === 'GET' && pathname === '/wiki') {
       const store = requireStore();
       sendJson(res, 200, store.listWiki());
+      return;
+    }
+
+    // POST /context/preview
+    if (method === 'POST' && pathname === '/context/preview') {
+      const store = requireStore();
+      const body = ContextPreviewRequestSchema.parse(await readJsonBody(req));
+      const assembled = ContextAssembler.assemble(body, store);
+      sendJson(res, 200, assembled.preview);
       return;
     }
 

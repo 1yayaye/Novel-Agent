@@ -334,6 +334,42 @@ export function App() {
     setStreaming(false);
   }, []);
 
+  const handlePreviewContext = useCallback(
+    async (draftText: string) => {
+      if (!client) {
+        throw new Error('Sidecar 客户端尚未就绪。');
+      }
+      const trimmedDraft = draftText.trim();
+      const previewMessages = [
+        ...messages.map((m) => ({
+          id: m.id,
+          role: m.role,
+          content: m.content,
+          createdAt: m.createdAt,
+        })),
+        ...(trimmedDraft
+          ? [
+              {
+                id: 'draft-preview',
+                role: 'user' as const,
+                content: trimmedDraft,
+              },
+            ]
+          : []),
+      ];
+
+      return client.previewContext({
+        mode: chatMode,
+        messages: previewMessages,
+        ...(activeDoc.kind === 'chapter'
+          ? { activeChapterId: activeDoc.id }
+          : {}),
+        ...(chatMode === 'write' ? { writeContext } : {}),
+      });
+    },
+    [activeDoc, chatMode, client, messages, writeContext],
+  );
+
   const handleSendChat = useCallback(
     async (text: string) => {
       const userMsg: UiChatMessage = {
@@ -717,6 +753,7 @@ export function App() {
                   onWriteContextChange={setWriteContext}
                   onSend={handleSendChat}
                   onAbort={handleAbortChat}
+                  onPreviewContext={handlePreviewContext}
                   onAppendToChapter={handleAppendToChapter}
                   onJumpToSuggestion={handleJumpToSuggestion}
                   onOpenSettings={() => setSettingsOpen(true)}
