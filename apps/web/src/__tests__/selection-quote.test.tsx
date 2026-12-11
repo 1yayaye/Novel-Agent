@@ -21,10 +21,17 @@ import { App } from '../App';
 import { formatMessageWithQuotes } from '../lib/markdown';
 
 const originalFetch = globalThis.fetch;
+const originalElementFromPoint = document.elementFromPoint;
+const originalRangeGetClientRects = Range.prototype.getClientRects;
+const originalRangeGetBoundingClientRect =
+  Range.prototype.getBoundingClientRect;
 
 afterEach(() => {
   cleanup();
   globalThis.fetch = originalFetch;
+  document.elementFromPoint = originalElementFromPoint;
+  Range.prototype.getClientRects = originalRangeGetClientRects;
+  Range.prototype.getBoundingClientRect = originalRangeGetBoundingClientRect;
   vi.restoreAllMocks();
 });
 
@@ -43,7 +50,7 @@ function makeSseResponse(events: SseEvent[]): Response {
   });
 }
 
-function selectTextInEditor(targetSubstring: string) {
+function setDomSelectionInEditor(targetSubstring: string) {
   const editorEl = document.querySelector('.ProseMirror');
   if (!editorEl) throw new Error('ProseMirror editor element not found');
 
@@ -74,8 +81,16 @@ function selectTextInEditor(targetSubstring: string) {
   sel?.addRange(range);
 
   // Trigger ProseMirror DOM selection sync
-  fireEvent.mouseUp(editorEl);
   document.dispatchEvent(new Event('selectionchange'));
+  return editorEl;
+}
+
+function dragSelectTextInEditor(targetSubstring: string) {
+  const editorEl = document.querySelector('.ProseMirror');
+  if (!editorEl) throw new Error('ProseMirror editor element not found');
+  fireEvent.mouseDown(editorEl);
+  setDomSelectionInEditor(targetSubstring);
+  return editorEl;
 }
 
 describe('formatMessageWithQuotes', () => {
@@ -99,6 +114,29 @@ describe('Manuscript selection quote (+) to ChatPane chips', () => {
   it('shows floating + on text selection, expands collapsed chat pane, displays/removes quote chips, and injects verbatim quote into preview & chat send', async () => {
     const user = userEvent.setup();
     window.HTMLElement.prototype.scrollIntoView = vi.fn();
+    document.elementFromPoint = vi.fn(() => null);
+    Range.prototype.getClientRects = vi.fn(
+      () =>
+        ({
+          length: 0,
+          item: () => null,
+          [Symbol.iterator]: function* () {},
+        }) as unknown as DOMRectList,
+    );
+    Range.prototype.getBoundingClientRect = vi.fn(
+      () =>
+        ({
+          x: 0,
+          y: 0,
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          width: 0,
+          height: 0,
+          toJSON: () => ({}),
+        }) as DOMRect,
+    );
 
     const ch1Meta: ChapterMeta = {
       id: '001-chapter',
@@ -230,13 +268,28 @@ describe('Manuscript selection quote (+) to ChatPane chips', () => {
     await user.click(screen.getByRole('button', { name: /专注写作/ }));
     expect(screen.queryByLabelText('对话输入框')).not.toBeInTheDocument();
 
-    // Select a passage in TipTap editor -> floating "+" button appears
+    // Drag-select while mouse is held down: floating "+" MUST NOT appear yet
     await act(async () => {
-      selectTextInEditor('林砚合上怀表，抬头看了一眼旧钟楼。');
+      dragSelectTextInEditor('林砚合上怀表，抬头看了一眼旧钟楼。');
+    });
+    expect(
+      screen.queryByRole('button', { name: '引用到对话' }),
+    ).not.toBeInTheDocument();
+
+    // Release mouse button: floating "+" now appears
+    await act(async () => {
+      fireEvent.mouseUp(window);
     });
 
     const quoteBtn = await screen.findByRole('button', { name: '引用到对话' });
     await user.click(quoteBtn);
+
+    // Wait for AnimatePresence exit of the first floating button
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('button', { name: '引用到对话' }),
+      ).not.toBeInTheDocument();
+    });
 
     // Chat pane automatically expands, displays quote chip, and focuses composer
     const composer = await screen.findByLabelText('对话输入框');
@@ -249,9 +302,15 @@ describe('Manuscript selection quote (+) to ChatPane chips', () => {
     ).toBeInTheDocument();
     expect(within(quoteArea).getByText('17字')).toBeInTheDocument();
 
-    // Select a second passage, verify multi-quote & removal
+    // Select a second passage (drag + release), verify multi-quote & removal
     await act(async () => {
-      selectTextInEditor('十月的雨总是在钟声敲过九下之后落下来。');
+      dragSelectTextInEditor('十月的雨总是在钟声敲过九下之后落下来。');
+    });
+    expect(
+      screen.queryByRole('button', { name: '引用到对话' }),
+    ).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.mouseUp(window);
     });
     const quoteBtn2 = await screen.findByRole('button', { name: '引用到对话' });
     await user.click(quoteBtn2);

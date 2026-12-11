@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { EditorContent, useEditor } from '@tiptap/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
 import { AnimatePresence, motion } from 'motion/react';
@@ -72,6 +72,8 @@ const QUOTE_BUTTON_SPRING = {
   mass: 0.7,
 };
 
+const KEYBOARD_SELECTION_DEBOUNCE_MS = 180;
+
 interface SelectionQuoteAnchor {
   text: string;
   top: number;
@@ -118,8 +120,59 @@ export function ManuscriptPane({
   const chapterMetaRef = useRef(chapterDoc?.meta ?? null);
   chapterMetaRef.current =
     activeDoc.kind === 'chapter' ? (chapterDoc?.meta ?? null) : null;
+  const isPointerSelectingRef = useRef(false);
+  const selectionDebounceRef = useRef<number | null>(null);
+  const pointerReleaseRafRef = useRef<number | null>(null);
   const syncingRef = useRef(false);
   const loadedSignatureRef = useRef<string>('');
+
+  const clearSelectionTimers = useCallback(() => {
+    if (selectionDebounceRef.current !== null) {
+      window.clearTimeout(selectionDebounceRef.current);
+      selectionDebounceRef.current = null;
+    }
+    if (pointerReleaseRafRef.current !== null) {
+      window.cancelAnimationFrame(pointerReleaseRafRef.current);
+      pointerReleaseRafRef.current = null;
+    }
+  }, []);
+
+  const computeSelectionAnchor = useCallback(
+    (ed: Editor): SelectionQuoteAnchor | null => {
+      if (ed.isDestroyed || !chapterMetaRef.current) return null;
+      const { from, to, empty } = ed.state.selection;
+      if (empty || from === to) return null;
+      const text = ed.state.doc.textBetween(from, to, '\n\n').trim();
+      if (!text) return null;
+
+      const container = scrollContainerRef.current;
+      let top = 16;
+      let left = 16;
+      if (container) {
+        try {
+          const coords = ed.view.coordsAtPos(to);
+          const rect = container.getBoundingClientRect();
+          if (
+            Number.isFinite(coords.top) &&
+            Number.isFinite(coords.right) &&
+            rect.width > 0
+          ) {
+            const rawTop = coords.top - rect.top + container.scrollTop - 6;
+            const rawLeft = coords.right - rect.left + container.scrollLeft + 8;
+            const maxLeft = Math.max(8, container.clientWidth - 40);
+            top = Math.max(8, rawTop);
+            left = Math.min(Math.max(8, rawLeft), maxLeft);
+          }
+        } catch {
+          // jsdom or unmounted view fallback
+          top = 16;
+          left = 16;
+        }
+      }
+      return { text, top, left };
+    },
+    [],
+  );
 
   const chapterPendingSuggestions = useMemo(() => {
     if (activeDoc.kind !== 'chapter') return [];
@@ -158,52 +211,74 @@ export function ManuscriptPane({
       setLiveWordCount(countManuscriptWords(proseMirrorToMarkdown(ed.state.doc)));
     },
     onSelectionUpdate({ editor: ed }) {
-      if (!chapterMetaRef.current) {
-        setSelectionAnchor(null);
-        return;
-      }
-      const { from, to, empty } = ed.state.selection;
-      if (empty || from === to) {
-        setSelectionAnchor(null);
-        return;
-      }
-      const text = ed.state.doc.textBetween(from, to, '\n\n').trim();
-      if (!text) {
+      clearSelectionTimers();
+
+      // Suppress floating "+" while the user is actively dragging a pointer selection
+      if (isPointerSelectingRef.current) {
         setSelectionAnchor(null);
         return;
       }
 
-      const container = scrollContainerRef.current;
-      let top = 16;
-      let left = 16;
-      if (container) {
-        try {
-          const coords = ed.view.coordsAtPos(to);
-          const rect = container.getBoundingClientRect();
-          if (
-            Number.isFinite(coords.top) &&
-            Number.isFinite(coords.right) &&
-            rect.width > 0
-          ) {
-            const rawTop = coords.top - rect.top + container.scrollTop - 6;
-            const rawLeft = coords.right - rect.left + container.scrollLeft + 8;
-            const maxLeft = Math.max(8, container.clientWidth - 40);
-            top = Math.max(8, rawTop);
-            left = Math.min(Math.max(8, rawLeft), maxLeft);
-          }
-        } catch {
-          // jsdom or unmounted view fallback
-          top = 16;
-          left = 16;
-        }
+      if (!chapterMetaRef.current || ed.state.selection.empty) {
+        setSelectionAnchor(null);
+        return;
       }
 
-      setSelectionAnchor({ text, top, left });
+      // Keyboard-driven selections (Shift+Arrow, Ctrl+A) settle briefly before popping in
+      selectionDebounceRef.current = window.setTimeout(() => {
+        selectionDebounceRef.current = null;
+        if (isPointerSelectingRef.current) return;
+        setSelectionAnchor(computeSelectionAnchor(ed));
+      }, KEYBOARD_SELECTION_DEBOUNCE_MS);
     },
     onBlur() {
+      clearSelectionTimers();
       setSelectionAnchor(null);
     },
   });
+
+  // Reveal the floating "+" only after pointer release (drag-select, double/triple-click)
+  useEffect(() => {
+    const handlePointerEnd = () => {
+      if (!isPointerSelectingRef.current) return;
+      isPointerSelectingRef.current = false;
+      clearSelectionTimers();
+      if (!editor || editor.isDestroyed) return;
+
+      const immediate = computeSelectionAnchor(editor);
+      if (immediate) {
+        setSelectionAnchor(immediate);
+        return;
+      }
+      // Double/triple-click may finalize ProseMirror selection on the next frame
+      pointerReleaseRafRef.current = window.requestAnimationFrame(() => {
+        pointerReleaseRafRef.current = null;
+        if (isPointerSelectingRef.current || editor.isDestroyed) return;
+        setSelectionAnchor(computeSelectionAnchor(editor));
+      });
+    };
+
+    window.addEventListener('mouseup', handlePointerEnd);
+    window.addEventListener('pointerup', handlePointerEnd);
+    window.addEventListener('pointercancel', handlePointerEnd);
+    return () => {
+      window.removeEventListener('mouseup', handlePointerEnd);
+      window.removeEventListener('pointerup', handlePointerEnd);
+      window.removeEventListener('pointercancel', handlePointerEnd);
+    };
+  }, [editor, clearSelectionTimers, computeSelectionAnchor]);
+
+  useEffect(() => {
+    return () => {
+      clearSelectionTimers();
+    };
+  }, [clearSelectionTimers]);
+
+  const handleEditorPointerDown = () => {
+    isPointerSelectingRef.current = true;
+    clearSelectionTimers();
+    setSelectionAnchor(null);
+  };
 
   // Sync external chapter document loads (initial load, chapter switch, or post-suggestion reload)
   useEffect(() => {
@@ -659,6 +734,8 @@ export function ManuscriptPane({
         {/* Main document surface */}
         <div
           ref={scrollContainerRef}
+          onPointerDown={handleEditorPointerDown}
+          onMouseDown={handleEditorPointerDown}
           className="relative flex-1 overflow-y-auto px-8 py-8"
         >
           {/* Floating selection quote "+" button — animated outer layer touches opacity/scale/y only */}
@@ -684,7 +761,14 @@ export function ManuscriptPane({
                     type="button"
                     title="引用到对话"
                     aria-label="引用到对话"
-                    onMouseDown={(e) => e.preventDefault()}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                    }}
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                    }}
                     onClick={handleQuoteSelectionClick}
                     className="flex h-7 w-7 items-center justify-center rounded-full border border-[#C6DAFF] bg-white text-[#2B5CE6] shadow-md transition-colors hover:border-[#2B5CE6] hover:bg-[#2B5CE6] hover:text-white"
                   >
