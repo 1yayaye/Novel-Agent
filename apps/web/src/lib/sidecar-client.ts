@@ -45,30 +45,14 @@ export class SidecarError extends Error {
   }
 }
 
-const ApplySuggestionResponseSchema = z.union([
-  z.object({
-    suggestion: ChapterSuggestionSchema.optional(),
-    chapter: ChapterDocSchema.optional(),
-    ok: z.boolean().optional(),
-  }),
-  ChapterSuggestionSchema,
-  ChapterDocSchema,
-]);
+const ApplySuggestionResponseSchema = z.object({
+  suggestion: ChapterSuggestionSchema,
+  chapter: ChapterDocSchema.optional(),
+});
 
-export type ApplySuggestionResult = {
-  suggestion?: ChapterSuggestion;
-  chapter?: ChapterDoc;
-};
-
-const CreateChapterResponseSchema = z.union([
-  ChapterDocSchema,
-  ChapterMetaSchema,
-]);
-
-export type CreateChapterResult = {
-  meta: ChapterMeta;
-  chapter?: ChapterDoc;
-};
+export type ApplySuggestionResult = z.infer<
+  typeof ApplySuggestionResponseSchema
+>;
 
 export type ChatRequestInput = z.input<typeof ChatRequestSchema>;
 export type ContextPreviewRequestInput = z.input<
@@ -173,20 +157,12 @@ export class SidecarClient {
     });
   }
 
-  async createChapter(req: CreateChapterRequest): Promise<CreateChapterResult> {
+  async createChapter(req: CreateChapterRequest): Promise<ChapterDoc> {
     const validatedReq = CreateChapterRequestSchema.parse(req);
-    const raw = await this.requestJson(
-      '/chapters',
-      CreateChapterResponseSchema,
-      {
-        method: 'POST',
-        body: JSON.stringify(validatedReq),
-      },
-    );
-    if ('meta' in raw && 'content' in raw) {
-      return { meta: raw.meta, chapter: raw };
-    }
-    return { meta: raw };
+    return this.requestJson('/chapters', ChapterDocSchema, {
+      method: 'POST',
+      body: JSON.stringify(validatedReq),
+    });
   }
 
   async getChapter(id: string): Promise<ChapterDoc> {
@@ -198,31 +174,15 @@ export class SidecarClient {
   }
 
   /** Author-only manual chapter save. AI suggestions never call this route directly. */
-  async saveChapter(id: string, content: string): Promise<ChapterDoc | null> {
-    const response = await this.fetchFn(
-      `${this.baseUrl}/chapters/${encodeURIComponent(id)}`,
+  async saveChapter(id: string, content: string): Promise<ChapterDoc> {
+    return this.requestJson(
+      `/chapters/${encodeURIComponent(id)}`,
+      ChapterDocSchema,
       {
         method: 'PUT',
-        headers: this.authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ content }),
       },
     );
-    const rawText = await response.text();
-    if (!response.ok) {
-      throw new SidecarError(
-        `保存章节失败 (${response.status})`,
-        response.status,
-        rawText,
-      );
-    }
-    if (!rawText) return null;
-    try {
-      const json: unknown = JSON.parse(rawText);
-      const parsed = ChapterDocSchema.safeParse(json);
-      return parsed.success ? parsed.data : null;
-    } catch {
-      return null;
-    }
   }
 
   async getOutline(): Promise<OutlineDoc> {
@@ -237,7 +197,7 @@ export class SidecarClient {
     req: ApplySuggestionRequest,
   ): Promise<ApplySuggestionResult> {
     const validatedReq = ApplySuggestionRequestSchema.parse(req);
-    const raw = await this.requestJson(
+    return this.requestJson(
       '/suggestions/apply',
       ApplySuggestionResponseSchema,
       {
@@ -245,17 +205,6 @@ export class SidecarClient {
         body: JSON.stringify(validatedReq),
       },
     );
-
-    if ('meta' in raw && 'content' in raw) {
-      return { chapter: raw };
-    }
-    if ('originalText' in raw && 'proposedText' in raw) {
-      return { suggestion: raw };
-    }
-    return {
-      suggestion: raw.suggestion,
-      chapter: raw.chapter,
-    };
   }
 
   async undoSnapshot(snapshotId: string): Promise<UndoResult> {
@@ -355,6 +304,7 @@ export class SidecarClient {
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
+      let receivedTerminalEvent = false;
 
       const dispatchFrame = (rawFrame: string) => {
         const lines = rawFrame.split(/\r?\n/);
@@ -368,6 +318,9 @@ export class SidecarClient {
         const payload = dataLines.join('\n').trim();
         if (!payload || payload === '[DONE]') return;
         const event = parseSseEvent(payload);
+        if (event.type === 'done' || event.type === 'error') {
+          receivedTerminalEvent = true;
+        }
         onEvent(event);
       };
 
@@ -390,6 +343,10 @@ export class SidecarClient {
         buffer += decoder.decode();
         if (buffer.trim().length > 0) {
           dispatchFrame(buffer);
+        }
+
+        if (!receivedTerminalEvent && !signal?.aborted) {
+          throw new SidecarError('SSE 流意外中断，未收到结束信号。', 502);
         }
       } finally {
         reader.releaseLock();

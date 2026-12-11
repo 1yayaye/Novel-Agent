@@ -78,3 +78,17 @@ export const UndoResultSchema = z.object({
   restoredAt: z.string().datetime(),
 });
 export type UndoResult = z.infer<typeof UndoResultSchema>;
+
+/**
+ * Single source of truth for novel word counting across sidecar and web:
+ * counts each CJK ideograph plus each non-CJK whitespace-delimited word (excluding bare Markdown `#` heading markers).
+ */
+export function countNovelWords(content: string): number {
+  const cjk = content.match(/[\u4e00-\u9fff\u3400-\u4dbf]/g)?.length ?? 0;
+  const nonCjk = content
+    .replace(/[\u4e00-\u9fff\u3400-\u4dbf]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter((token) => token.length > 0 && !/^#+$/.test(token)).length;
+  return cjk + nonCjk;
+}

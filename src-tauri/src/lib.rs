@@ -1,9 +1,10 @@
 mod secrets;
 mod sidecar;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use tauri_plugin_dialog::DialogExt;
+use tauri::Manager;
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use crate::secrets::SecretStore;
 use crate::sidecar::{SidecarBootstrap, SidecarManager};
@@ -63,21 +64,42 @@ fn secret_delete(state: tauri::State<'_, AppState>, key: String) -> Result<(), S
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let sidecar = Arc::new(
-        SidecarManager::start_default().expect("failed to start Novel Agent sidecar"),
-    );
-    let bootstrap = sidecar.bootstrap();
-    eprintln!(
-        "[tauri] sidecar ready at {} (port {})",
-        bootstrap.base_url, bootstrap.port
-    );
-    let shutdown_handle = Arc::clone(&sidecar);
+    let shutdown_slot: Arc<Mutex<Option<Arc<SidecarManager>>>> = Arc::new(Mutex::new(None));
+    let setup_slot = Arc::clone(&shutdown_slot);
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState {
-            sidecar,
-            secrets: SecretStore::default(),
+        .setup(move |app| {
+            let sidecar = match SidecarManager::start_default() {
+                Ok(manager) => Arc::new(manager),
+                Err(err) => {
+                    let message = format!(
+                        "无法启动本地 Novel Agent Sidecar 服务：\n{err}\n\n请确认已安装 Node.js 且已构建 Sidecar（pnpm build）。"
+                    );
+                    eprintln!("[tauri] {message}");
+                    app.dialog()
+                        .message(message)
+                        .title("Novel Agent 启动失败")
+                        .kind(MessageDialogKind::Error)
+                        .blocking_show();
+                    return Err(Box::new(err));
+                }
+            };
+
+            let bootstrap = sidecar.bootstrap();
+            eprintln!(
+                "[tauri] sidecar ready at {} (port {})",
+                bootstrap.base_url, bootstrap.port
+            );
+
+            if let Ok(mut guard) = setup_slot.lock() {
+                *guard = Some(Arc::clone(&sidecar));
+            }
+            app.manage(AppState {
+                sidecar,
+                secrets: SecretStore::default(),
+            });
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_sidecar_bootstrap,
@@ -91,7 +113,11 @@ pub fn run() {
 
     app.run(move |_app_handle, event| {
         if let tauri::RunEvent::Exit = event {
-            shutdown_handle.shutdown();
+            if let Ok(mut guard) = shutdown_slot.lock() {
+                if let Some(manager) = guard.take() {
+                    manager.shutdown();
+                }
+            }
         }
     });
 }

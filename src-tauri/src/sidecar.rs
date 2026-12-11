@@ -291,9 +291,6 @@ fn parse_handshake_line(raw_line: &str) -> Result<u16, SidecarError> {
 
 fn build_node_command(node_bin: &str, entry: &Path) -> Command {
     let mut cmd = Command::new(node_bin);
-    if entry.extension().is_some_and(|ext| ext == "ts") {
-        cmd.arg("--experimental-strip-types");
-    }
     cmd.arg(entry);
     cmd
 }
@@ -328,7 +325,6 @@ fn resolve_sidecar_entry() -> Result<PathBuf, SidecarError> {
         "resources/sidecar/index.js",
         "apps/sidecar/dist/index.js",
         "apps/sidecar/dist/server.js",
-        "apps/sidecar/src/index.ts",
     ];
 
     for root in roots {

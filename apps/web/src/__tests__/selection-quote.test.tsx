@@ -264,9 +264,9 @@ describe('Manuscript selection quote (+) to ChatPane chips', () => {
       );
     });
 
-    // Collapse left chat pane into editor focus mode
+    // Collapse left chat pane into editor focus mode (kept mounted via hidden so drafts survive)
     await user.click(screen.getByRole('button', { name: /专注写作/ }));
-    expect(screen.queryByLabelText('对话输入框')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('对话输入框')).not.toBeVisible();
 
     // Drag-select while mouse is held down: floating "+" MUST NOT appear yet
     await act(async () => {

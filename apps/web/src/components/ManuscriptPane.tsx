@@ -16,17 +16,18 @@ import {
   Save,
   X,
 } from 'lucide-react';
-import type {
-  ApplySuggestionRequest,
-  ChapterDoc,
-  ChapterMeta,
-  ChapterSuggestion,
-  CreateChapterRequest,
-  OutlineDoc,
-  WikiDoc,
-} from '@novel-agent/protocol';
 import {
-  countManuscriptWords,
+  countNovelWords,
+  type ApplySuggestionRequest,
+  type ChapterDoc,
+  type ChapterMeta,
+  type ChapterSuggestion,
+  type CreateChapterRequest,
+  type OutlineDoc,
+  type WikiDoc,
+} from '@novel-agent/protocol';
+import { makeId } from '../lib/id';
+import {
   markdownToHtml,
   proseMirrorToMarkdown,
   type TextQuote,
@@ -41,6 +42,12 @@ export type ActiveDocumentView =
   | { kind: 'outline' }
   | { kind: 'wiki'; path: string };
 
+export interface ManuscriptEditorBridge {
+  getMarkdown: () => string | null;
+  isDirty: () => boolean;
+  flushSave: () => Promise<boolean>;
+}
+
 export interface ManuscriptPaneProps {
   chapters: ChapterMeta[];
   activeDoc: ActiveDocumentView;
@@ -50,6 +57,7 @@ export interface ManuscriptPaneProps {
   suggestions: ChapterSuggestion[];
   activeSuggestionId: string | null;
   savingChapter: boolean;
+  editorBridgeRef?: React.MutableRefObject<ManuscriptEditorBridge | null>;
   onSelectDoc: (doc: ActiveDocumentView) => void;
   onSelectSuggestion: (suggestionId: string | null) => void;
   onSaveChapter: (chapterId: string, content: string) => Promise<void>;
@@ -83,13 +91,6 @@ interface SelectionQuoteAnchor {
   left: number;
 }
 
-function makeQuoteId(): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
-    return `quote-${crypto.randomUUID()}`;
-  }
-  return `quote-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-}
-
 export function ManuscriptPane({
   chapters,
   activeDoc,
@@ -99,6 +100,7 @@ export function ManuscriptPane({
   suggestions,
   activeSuggestionId,
   savingChapter,
+  editorBridgeRef,
   onSelectDoc,
   onSelectSuggestion,
   onSaveChapter,
@@ -108,6 +110,7 @@ export function ManuscriptPane({
 }: ManuscriptPaneProps) {
   const [railOpen, setRailOpen] = useState(true);
   const [dirty, setDirty] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [liveWordCount, setLiveWordCount] = useState(0);
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
@@ -228,7 +231,8 @@ export function ManuscriptPane({
     onUpdate({ editor: ed }) {
       if (syncingRef.current) return;
       setDirty(true);
-      setLiveWordCount(countManuscriptWords(proseMirrorToMarkdown(ed.state.doc)));
+      setSaveError(null);
+      setLiveWordCount(countNovelWords(proseMirrorToMarkdown(ed.state.doc)));
     },
     onSelectionUpdate({ editor: ed }) {
       clearSelectionTimers();
@@ -300,17 +304,31 @@ export function ManuscriptPane({
     setSelectionAnchor(null);
   };
 
-  // Sync external chapter document loads (initial load, chapter switch, or post-suggestion reload)
+  // Sync external chapter document loads (initial load, chapter switch, or post-suggestion reload).
+  // Skips setContent when the editor already matches the saved chapter content so Ctrl+S preserves cursor & undo stack.
   useEffect(() => {
     if (!editor || !chapterDoc || activeDoc.kind !== 'chapter') return;
+    if (chapterDoc.meta.id !== activeDoc.id) return;
     const signature = `${chapterDoc.meta.id}::${chapterDoc.meta.updatedAt}::${chapterDoc.content}`;
     if (loadedSignatureRef.current === signature) return;
+
+    const sameChapter = loadedSignatureRef.current.startsWith(
+      `${chapterDoc.meta.id}::`,
+    );
+    if (sameChapter && proseMirrorToMarkdown(editor.state.doc) === chapterDoc.content) {
+      loadedSignatureRef.current = signature;
+      setDirty(false);
+      setSaveError(null);
+      setLiveWordCount(countNovelWords(chapterDoc.content));
+      return;
+    }
 
     syncingRef.current = true;
     editor.commands.setContent(markdownToHtml(chapterDoc.content), false);
     loadedSignatureRef.current = signature;
     setDirty(false);
-    setLiveWordCount(countManuscriptWords(chapterDoc.content));
+    setSaveError(null);
+    setLiveWordCount(countNovelWords(chapterDoc.content));
     setSelectionAnchor(null);
     syncingRef.current = false;
   }, [editor, chapterDoc, activeDoc]);
@@ -331,26 +349,68 @@ export function ManuscriptPane({
     editor.view.dispatch(tr);
   }, [editor, chapterPendingSuggestions, activeSuggestion?.id]);
 
+  const saveCurrentChapter = useCallback(async (): Promise<boolean> => {
+    if (
+      !editor ||
+      !chapterDoc ||
+      activeDoc.kind !== 'chapter' ||
+      chapterDoc.meta.id !== activeDoc.id
+    ) {
+      return false;
+    }
+    setSaveError(null);
+    try {
+      const markdown = proseMirrorToMarkdown(editor.state.doc);
+      await onSaveChapter(chapterDoc.meta.id, markdown);
+      setDirty(false);
+      return true;
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : '保存失败，请重试');
+      return false;
+    }
+  }, [activeDoc, chapterDoc, editor, onSaveChapter]);
+
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+
+  useEffect(() => {
+    if (!editorBridgeRef) return;
+    editorBridgeRef.current = {
+      getMarkdown: () =>
+        editor &&
+        !editor.isDestroyed &&
+        activeDoc.kind === 'chapter' &&
+        chapterDoc?.meta.id === activeDoc.id
+          ? proseMirrorToMarkdown(editor.state.doc)
+          : null,
+      isDirty: () => dirtyRef.current,
+      flushSave: async () => {
+        if (!dirtyRef.current) return true;
+        return saveCurrentChapter();
+      },
+    };
+    return () => {
+      editorBridgeRef.current = null;
+    };
+  }, [activeDoc, chapterDoc, editor, editorBridgeRef, saveCurrentChapter]);
+
   // Cmd/Ctrl+S shortcut to save current chapter
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         if (activeDoc.kind !== 'chapter' || !chapterDoc || !editor) return;
         e.preventDefault();
-        const markdown = proseMirrorToMarkdown(editor.state.doc);
-        void onSaveChapter(chapterDoc.meta.id, markdown).then(() => {
-          setDirty(false);
-        });
+        void saveCurrentChapter();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeDoc, chapterDoc, editor, onSaveChapter]);
+  }, [activeDoc, chapterDoc, editor, saveCurrentChapter]);
 
   const handleQuoteSelectionClick = () => {
     if (!selectionAnchor || !chapterDoc || !onQuoteSelection) return;
     onQuoteSelection({
-      id: makeQuoteId(),
+      id: makeId('quote'),
       chapterId: chapterDoc.meta.id,
       chapterTitle: chapterDoc.meta.title,
       text: selectionAnchor.text,
@@ -359,10 +419,7 @@ export function ManuscriptPane({
   };
 
   const handleManualSave = async () => {
-    if (!editor || !chapterDoc) return;
-    const markdown = proseMirrorToMarkdown(editor.state.doc);
-    await onSaveChapter(chapterDoc.meta.id, markdown);
-    setDirty(false);
+    await saveCurrentChapter();
   };
 
   const handleCreateChapterSubmit = async (e: React.FormEvent) => {
@@ -620,9 +677,15 @@ export function ManuscriptPane({
 
           {activeDoc.kind === 'chapter' && chapterDoc && (
             <div className="flex items-center gap-2">
-              <span className="text-xs text-[#7B8798]">
-                {savingChapter ? '保存中…' : dirty ? '有未保存更改' : '已保存'}
-              </span>
+              {saveError ? (
+                <span role="alert" className="text-xs text-[#C23B3B]">
+                  {saveError}
+                </span>
+              ) : (
+                <span className="text-xs text-[#7B8798]">
+                  {savingChapter ? '保存中…' : dirty ? '有未保存更改' : '已保存'}
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() => void handleManualSave()}

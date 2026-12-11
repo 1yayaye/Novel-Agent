@@ -138,6 +138,7 @@ export async function startSidecarServer(
     if (method === 'POST' && pathname === '/project/open') {
       const body = OpenProjectRequestSchema.parse(await readJsonBody(req));
       const nextStore = ProjectStore.open(body.path);
+      chatEngine.abortAll('Project switched');
       if (projectStore) {
         projectStore.close();
       }
@@ -304,6 +305,7 @@ export async function startSidecarServer(
     server,
     getProjectStore: () => projectStore,
     close: async () => {
+      chatEngine.abortAll('Sidecar shutting down');
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
       });

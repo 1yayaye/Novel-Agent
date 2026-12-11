@@ -57,6 +57,7 @@ export type WriteContextOptions = z.infer<typeof WriteContextOptionsSchema>;
 export const ChatRequestSchema = z.object({
   sessionId: z.string().min(1),
   messages: z.array(ChatMessageSchema).min(1),
+  assistantMessageId: z.string().min(1).optional(),
   activeChapterId: z.string().min(1).optional(),
   modelConfig: ModelProviderConfigSchema,
   mode: ChatModeSchema.default('agent'),

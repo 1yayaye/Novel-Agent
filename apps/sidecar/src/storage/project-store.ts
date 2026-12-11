@@ -11,6 +11,7 @@ import {
   ProjectInfoSchema,
   UndoResultSchema,
   WikiDocSchema,
+  countNovelWords,
   type ApplySuggestionRequest,
   type AuditEntry,
   type ChapterDoc,
@@ -85,6 +86,9 @@ export interface GrepBookResult {
 }
 
 const SAFE_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
+const MAX_GREP_PATTERN_LENGTH = 256;
+const MAX_GREP_FILE_BYTES = 2 * 1024 * 1024;
+const UNSAFE_NESTED_QUANTIFIER_RE = /\([^)]*[+*][^)]*\)[+*{]/;
 
 const NovelManifestSchema = ProjectInfoSchema.omit({ rootPath: true });
 type NovelManifest = Omit<ProjectInfo, 'rootPath'>;
@@ -148,7 +152,7 @@ export class ProjectStore {
 
     const outlineFile = path.join(canonicalRoot, 'outline.md');
     if (!fs.existsSync(outlineFile)) {
-      fs.writeFileSync(outlineFile, '# 全书大纲\n\n', 'utf8');
+      atomicWriteFileSync(outlineFile, '# 全书大纲\n\n');
     }
 
     const manifestFile = path.join(canonicalRoot, 'novel.json');
@@ -158,7 +162,7 @@ export class ProjectStore {
       manifest = NovelManifestSchema.parse(raw);
     } else {
       manifest = initializeDefaultManifest(canonicalRoot);
-      fs.writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+      atomicWriteFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
     }
 
     const indexDb = new IndexDb(path.join(canonicalRoot, '.novel', 'index.db'));
@@ -206,7 +210,7 @@ export class ProjectStore {
     const existing = this.manifest.chapters[idx]!;
     const chapterPath = this.resolveSafePath(path.posix.join('chapters', existing.filename));
 
-    fs.writeFileSync(chapterPath, content, 'utf8');
+    atomicWriteFileSync(chapterPath, content);
 
     const now = new Date().toISOString();
     const updatedMeta: ChapterMeta = ChapterMetaSchema.parse({
@@ -264,7 +268,7 @@ export class ProjectStore {
     }
 
     const content = req.content !== undefined ? req.content : `# ${title}\n\n`;
-    fs.writeFileSync(fullPath, content, 'utf8');
+    atomicWriteFileSync(fullPath, content);
 
     const now = new Date().toISOString();
     const nextOrder =
@@ -467,12 +471,12 @@ export class ProjectStore {
 
     const snapshotPath = this.resolveSafePath(path.posix.join('.novel', 'snapshots', `${snapshotId}.json`));
     fs.mkdirSync(path.dirname(snapshotPath), { recursive: true });
-    fs.writeFileSync(snapshotPath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
+    atomicWriteFileSync(snapshotPath, `${JSON.stringify(snapshot, null, 2)}\n`);
 
     // Ensure target parent exists inside wiki/ (re-verify path safety after mkdir).
     fs.mkdirSync(path.dirname(fullPath), { recursive: true });
     const verifiedTarget = this.resolveSafePath(normalized);
-    fs.writeFileSync(verifiedTarget, content, 'utf8');
+    atomicWriteFileSync(verifiedTarget, content);
 
     this.indexSingleDoc(normalized, content, now);
 
@@ -538,6 +542,11 @@ export class ProjectStore {
     if (!options.pattern || options.pattern.length === 0) {
       throw new InvalidPatternError('grep_book pattern must not be empty.');
     }
+    if (options.pattern.length > MAX_GREP_PATTERN_LENGTH) {
+      throw new InvalidPatternError(
+        `grep_book pattern exceeds maximum length of ${MAX_GREP_PATTERN_LENGTH} characters.`,
+      );
+    }
 
     const scope: GrepScope = options.scope ?? 'all';
     const contextLines = Math.max(0, Math.min(3, Math.floor(options.contextLines ?? 0)));
@@ -545,6 +554,11 @@ export class ProjectStore {
 
     let matcher: (line: string) => boolean;
     if (options.isRegex) {
+      if (UNSAFE_NESTED_QUANTIFIER_RE.test(options.pattern)) {
+        throw new InvalidPatternError(
+          `Regular expression "${options.pattern}" contains potentially unsafe nested quantifiers.`,
+        );
+      }
       let regex: RegExp;
       try {
         regex = new RegExp(options.pattern, 'u');
@@ -585,6 +599,9 @@ export class ProjectStore {
     for (const relPath of targetRelPaths) {
       const fullPath = this.resolveSafePath(relPath);
       if (!fs.existsSync(fullPath)) {
+        continue;
+      }
+      if (fs.statSync(fullPath).size > MAX_GREP_FILE_BYTES) {
         continue;
       }
       const lines = fs.readFileSync(fullPath, 'utf8').split(/\r?\n/);
@@ -637,7 +654,7 @@ export class ProjectStore {
 
     if (snapshot.existed) {
       fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-      fs.writeFileSync(fullPath, snapshot.previousContent, 'utf8');
+      atomicWriteFileSync(fullPath, snapshot.previousContent);
       this.indexSingleDoc(normalized, snapshot.previousContent, restoredAt);
     } else {
       if (fs.existsSync(fullPath)) {
@@ -663,8 +680,11 @@ export class ProjectStore {
     proposedText: string;
     rationale: string;
   }): ChapterSuggestion {
-    // Verify chapter exists without mutating it.
-    this.getChapter(input.chapterId);
+    // Verify chapter exists and non-empty originalText matches uniquely without mutating the file.
+    const chapter = this.getChapter(input.chapterId);
+    if (input.originalText.length > 0) {
+      assertUniqueExcerpt(chapter.content, input.originalText, input.chapterId);
+    }
 
     const suggestion = ChapterSuggestionSchema.parse({
       id: crypto.randomUUID(),
@@ -711,12 +731,7 @@ export class ProjectStore {
     if (existing.originalText.length === 0) {
       nextContent = chapter.content + existing.proposedText;
     } else {
-      const matchIndex = chapter.content.indexOf(existing.originalText);
-      if (matchIndex === -1) {
-        throw new ConflictError(
-          'Cannot apply suggestion: originalText no longer matches current chapter content.',
-        );
-      }
+      const matchIndex = assertUniqueExcerpt(chapter.content, existing.originalText, req.chapterId);
       // Slice-based replacement avoids String.prototype.replace `$` pattern surprises.
       nextContent =
         chapter.content.slice(0, matchIndex) +
@@ -844,6 +859,10 @@ export class ProjectStore {
     return resolved;
   }
 
+  isClosed(): boolean {
+    return this.indexDb.isClosed();
+  }
+
   close(): void {
     this.indexDb.close();
   }
@@ -888,7 +907,7 @@ export class ProjectStore {
 
   private persistManifest(): void {
     const manifestPath = this.resolveSafePath('novel.json');
-    fs.writeFileSync(manifestPath, `${JSON.stringify(this.manifest, null, 2)}\n`, 'utf8');
+    atomicWriteFileSync(manifestPath, `${JSON.stringify(this.manifest, null, 2)}\n`);
   }
 }
 
@@ -967,7 +986,7 @@ function initializeDefaultManifest(canonicalRoot: string): NovelManifest {
   if (existingMdFiles.length === 0) {
     const filename = '001-chapter.md';
     const initialContent = '# 第一章\n\n';
-    fs.writeFileSync(path.join(chaptersDir, filename), initialContent, 'utf8');
+    atomicWriteFileSync(path.join(chaptersDir, filename), initialContent);
     chapters.push({
       id: '001-chapter',
       title: '第一章',
@@ -1000,8 +1019,37 @@ function initializeDefaultManifest(canonicalRoot: string): NovelManifest {
   });
 }
 
-function countNovelWords(content: string): number {
-  return content.replace(/\s+/g, '').length;
+function atomicWriteFileSync(targetPath: string, content: string): void {
+  const tmpPath = `${targetPath}.${process.pid}.${crypto.randomUUID().slice(0, 8)}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, content, 'utf8');
+    fs.renameSync(tmpPath, targetPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) {
+        fs.rmSync(tmpPath, { force: true });
+      }
+    } catch {
+      // Ignore cleanup failure when propagating original write error.
+    }
+    throw err;
+  }
+}
+
+function assertUniqueExcerpt(content: string, excerpt: string, chapterId: string): number {
+  const firstIndex = content.indexOf(excerpt);
+  if (firstIndex === -1) {
+    throw new ConflictError(
+      `originalText not found in chapter ${chapterId}. Provide exact text from the current chapter.`,
+    );
+  }
+  const secondIndex = content.indexOf(excerpt, firstIndex + 1);
+  if (secondIndex !== -1) {
+    throw new ConflictError(
+      `originalText matches multiple locations in chapter ${chapterId}; provide more surrounding context to disambiguate.`,
+    );
+  }
+  return firstIndex;
 }
 
 function extractMarkdownTitle(content: string, fallback: string): string {

@@ -45,6 +45,15 @@ export class ChatEngine {
     return true;
   }
 
+  abortAll(reason = 'Project closed or switched'): number {
+    let count = 0;
+    for (const controller of this.activeSessions.values()) {
+      controller.abort(new Error(reason));
+      count += 1;
+    }
+    return count;
+  }
+
   async runChat(
     req: ChatRequest,
     store: ProjectStore,
@@ -197,10 +206,10 @@ export class ChatEngine {
         }
       }
 
-      if (assistantText.length > 0 || assistantReasoning.length > 0) {
+      if (!store.isClosed() && (assistantText.length > 0 || assistantReasoning.length > 0)) {
         store.saveChatMessages(req.sessionId, [
           {
-            id: crypto.randomUUID(),
+            id: req.assistantMessageId ?? crypto.randomUUID(),
             role: 'assistant',
             content: assistantText,
             reasoning: assistantReasoning || undefined,
@@ -236,7 +245,15 @@ export class ChatEngine {
       error: errorMessage,
     });
 
-    store.recordAudit(auditEntry);
+    if (!store.isClosed()) {
+      try {
+        store.recordAudit(auditEntry);
+      } catch (err) {
+        if (!store.isClosed()) {
+          process.stderr.write(`[sidecar] failed to record audit: ${formatError(err)}\n`);
+        }
+      }
+    }
     emit({ type: 'audit-entry', entry: auditEntry });
 
     if (errorMessage && finishReason !== 'aborted') {

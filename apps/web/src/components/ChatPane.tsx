@@ -251,6 +251,7 @@ export function ChatPane({
   } | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const previewReqSeqRef = useRef(0);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -273,17 +274,22 @@ export function ChatPane({
 
   const fetchPreview = async (draftSnapshot: string) => {
     if (!onPreviewContext) return;
+    const seq = ++previewReqSeqRef.current;
     setPreviewLoading(true);
     setPreviewError(null);
     try {
       const res = await onPreviewContext(draftSnapshot);
+      if (seq !== previewReqSeqRef.current) return;
       setPreviewData(res);
     } catch (err) {
+      if (seq !== previewReqSeqRef.current) return;
       setPreviewError(
         err instanceof Error ? err.message : '无法加载上下文预览。',
       );
     } finally {
-      setPreviewLoading(false);
+      if (seq === previewReqSeqRef.current) {
+        setPreviewLoading(false);
+      }
     }
   };
 
@@ -291,6 +297,14 @@ export function ChatPane({
     setPreviewOpen(true);
     setPreviewData(null);
     void fetchPreview(draft);
+  };
+
+  const handlePreviewOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) {
+      previewReqSeqRef.current += 1;
+      setPreviewLoading(false);
+    }
+    setPreviewOpen(nextOpen);
   };
 
   const handleConfirmSendFromPreview = () => {
@@ -739,7 +753,7 @@ export function ChatPane({
       {onPreviewContext && (
         <ContextPreviewDialog
           open={previewOpen}
-          onOpenChange={setPreviewOpen}
+          onOpenChange={handlePreviewOpenChange}
           preview={previewData}
           loading={previewLoading}
           error={previewError}

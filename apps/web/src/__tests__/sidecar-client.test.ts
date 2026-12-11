@@ -218,7 +218,34 @@ describe('SidecarClient', () => {
     const client = new SidecarClient(BOOTSTRAP, { fetchImpl: fetchMock });
     const created = await client.createChapter({ title: '第二章 新起点' });
     expect(created.meta.id).toBe('002-chapter');
-    expect(created.chapter?.content).toContain('第二章 新起点');
+    expect(created.content).toContain('第二章 新起点');
+  });
+
+  it('throws SidecarError when SSE stream ends prematurely without done or error frame', async () => {
+    const encoder = new TextEncoder();
+    const partialFrame = encoder.encode(
+      encodeSseEvent({ type: 'text-delta', delta: '截断的正文' }),
+    );
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(partialFrame);
+        controller.close();
+      },
+    });
+
+    const fetchMock = vi.fn<typeof fetch>(async () => {
+      return new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    });
+
+    const client = new SidecarClient(BOOTSTRAP, { fetchImpl: fetchMock });
+    const received: SseEvent[] = [];
+    await expect(
+      client.streamChat(SAMPLE_CHAT_REQ, (ev) => received.push(ev)),
+    ).rejects.toThrow(/SSE 流意外中断/);
+    expect(received).toEqual([{ type: 'text-delta', delta: '截断的正文' }]);
   });
 
   it('calls POST /context/preview with Bearer auth and validates response', async () => {

@@ -18,6 +18,7 @@ export {
   SnapshotEntrySchema,
   UndoResultSchema,
   WikiDocSchema,
+  countNovelWords,
   type ChapterDoc,
   type ChapterMeta,
   type CreateChapterRequest,

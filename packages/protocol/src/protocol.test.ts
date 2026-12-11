@@ -22,6 +22,7 @@ import {
   UndoResultSchema,
   WikiDocSchema,
   WriteContextOptionsSchema,
+  countNovelWords,
   encodeSseEvent,
   parseSseEvent,
   type SseEvent,
@@ -372,5 +373,10 @@ describe('model, chat, audit & SSE event schemas', () => {
         estimatedTokens: -1,
       }).success,
     ).toBe(false);
+  });
+
+  it('counts mixed CJK and English novel words consistently and ignores bare # markers', () => {
+    expect(countNovelWords('# 第一章 雨夜\n\n林砚推开门，hello world 123')).toBe(13);
+    expect(countNovelWords('   \n\n  ')).toBe(0);
   });
 });

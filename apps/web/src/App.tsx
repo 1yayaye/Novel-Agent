@@ -25,6 +25,7 @@ import type {
   WriteContextOptions,
 } from '@novel-agent/protocol';
 import { getSidecarBootstrap } from './lib/bridge';
+import { makeId } from './lib/id';
 import { loadModelConfig } from './lib/model-config';
 import { SidecarClient } from './lib/sidecar-client';
 import { formatMessageWithQuotes, type TextQuote } from './lib/markdown';
@@ -33,19 +34,13 @@ import { ChatPane, type UiChatMessage } from './components/ChatPane';
 import {
   ManuscriptPane,
   type ActiveDocumentView,
+  type ManuscriptEditorBridge,
 } from './components/ManuscriptPane';
 import { UndoCapsule, type DocUpdateNotice } from './components/UndoCapsule';
 import { ModelSettingsDialog } from './components/ModelSettingsDialog';
 import { AuditDrawer } from './components/AuditDrawer';
 
 type LayoutMode = 'split' | 'focus-editor' | 'focus-chat';
-
-function makeId(prefix: string): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
-    return `${prefix}-${crypto.randomUUID()}`;
-  }
-  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-}
 
 function upsertChapterMeta(
   list: ChapterMeta[],
@@ -103,6 +98,10 @@ export function App() {
 
   const sessionIdRef = useRef<string>(makeId('session'));
   const abortControllerRef = useRef<AbortController | null>(null);
+  const editorBridgeRef = useRef<ManuscriptEditorBridge | null>(null);
+  const chapterReqSeqRef = useRef(0);
+  const activeDocRef = useRef<ActiveDocumentView>(activeDoc);
+  activeDocRef.current = activeDoc;
 
   const refreshHealth = useCallback(async (targetClient: SidecarClient) => {
     setCheckingHealth(true);
@@ -140,8 +139,14 @@ export function App() {
   const loadChapterById = useCallback(
     async (id: string) => {
       if (!client) return;
-      const doc = await client.getChapter(id);
-      setChapterDoc(doc);
+      const seq = ++chapterReqSeqRef.current;
+      try {
+        const doc = await client.getChapter(id);
+        if (seq !== chapterReqSeqRef.current) return;
+        setChapterDoc(doc);
+      } catch {
+        // Ignore stale or failed chapter loads without throwing unhandled rejections.
+      }
     },
     [client],
   );
@@ -156,9 +161,17 @@ export function App() {
     setWikiDocs(nextWiki);
   }, [client]);
 
+  const handleAbortChat = useCallback(() => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setStreaming(false);
+  }, []);
+
   const handleOpenProject = useCallback(
     async (path: string) => {
       if (!client) return;
+      handleAbortChat();
+      chapterReqSeqRef.current += 1;
       setOpeningProject(true);
       setOpenError(null);
       try {
@@ -184,8 +197,11 @@ export function App() {
         const firstChapter = info.chapters[0];
         if (firstChapter) {
           setActiveDoc({ kind: 'chapter', id: firstChapter.id });
+          const seq = ++chapterReqSeqRef.current;
           const doc = await client.getChapter(firstChapter.id);
-          setChapterDoc(doc);
+          if (seq === chapterReqSeqRef.current) {
+            setChapterDoc(doc);
+          }
         } else {
           setActiveDoc({ kind: 'outline' });
           setChapterDoc(null);
@@ -198,15 +214,20 @@ export function App() {
         setOpeningProject(false);
       }
     },
-    [client],
+    [client, handleAbortChat],
   );
 
   const handleSelectDoc = useCallback(
     (doc: ActiveDocumentView) => {
-      setActiveDoc(doc);
-      if (doc.kind === 'chapter') {
-        void loadChapterById(doc.id);
-      }
+      void (async () => {
+        if (editorBridgeRef.current?.isDirty()) {
+          await editorBridgeRef.current.flushSave();
+        }
+        setActiveDoc(doc);
+        if (doc.kind === 'chapter') {
+          await loadChapterById(doc.id);
+        }
+      })();
     },
     [loadChapterById],
   );
@@ -217,24 +238,15 @@ export function App() {
       setSavingChapter(true);
       try {
         const updated = await client.saveChapter(chapterId, content);
-        if (updated) {
+        if (
+          activeDocRef.current.kind === 'chapter' &&
+          activeDocRef.current.id === chapterId
+        ) {
           setChapterDoc(updated);
-          setChapters((prev) =>
-            prev.map((ch) => (ch.id === chapterId ? updated.meta : ch)),
-          );
-        } else {
-          setChapterDoc((prev) =>
-            prev && prev.meta.id === chapterId
-              ? {
-                  ...prev,
-                  meta: { ...prev.meta, updatedAt: new Date().toISOString() },
-                  content,
-                }
-              : prev,
-          );
-          const list = await client.listChapters().catch(() => null);
-          if (list) setChapters(list);
         }
+        setChapters((prev) =>
+          prev.map((ch) => (ch.id === chapterId ? updated.meta : ch)),
+        );
       } finally {
         setSavingChapter(false);
       }
@@ -245,15 +257,14 @@ export function App() {
   const handleCreateChapter = useCallback(
     async (req: CreateChapterRequest) => {
       if (!client) return;
+      if (editorBridgeRef.current?.isDirty()) {
+        await editorBridgeRef.current.flushSave();
+      }
       const created = await client.createChapter(req);
+      chapterReqSeqRef.current += 1;
       setChapters((prev) => upsertChapterMeta(prev, created.meta));
       setActiveDoc({ kind: 'chapter', id: created.meta.id });
-      if (created.chapter) {
-        setChapterDoc(created.chapter);
-      } else {
-        const fresh = await client.getChapter(created.meta.id);
-        setChapterDoc(fresh);
-      }
+      setChapterDoc(created);
     },
     [client],
   );
@@ -261,7 +272,9 @@ export function App() {
   const handleAppendToChapter = useCallback(
     async (messageId: string, addition: string) => {
       if (!client || activeDoc.kind !== 'chapter' || !chapterDoc) return;
-      const existing = chapterDoc.content.trimEnd();
+      const liveContent =
+        editorBridgeRef.current?.getMarkdown() ?? chapterDoc.content;
+      const existing = liveContent.trimEnd();
       const nextContent = existing
         ? `${existing}\n\n${addition.trim()}`
         : addition.trim();
@@ -276,6 +289,18 @@ export function App() {
   const handleApplySuggestion = useCallback(
     async (req: ApplySuggestionRequest) => {
       if (!client) return;
+      if (
+        req.decision === 'accept' &&
+        activeDocRef.current.kind === 'chapter' &&
+        activeDocRef.current.id === req.chapterId &&
+        editorBridgeRef.current?.isDirty()
+      ) {
+        const flushed = await editorBridgeRef.current.flushSave();
+        if (!flushed) {
+          throw new Error('请先保存当前未保存修改，再应用改稿建议。');
+        }
+      }
+
       const res = await client.applySuggestion(req);
       setSuggestions((prev) =>
         prev.map((s) =>
@@ -288,18 +313,18 @@ export function App() {
         ),
       );
 
-      if (req.decision === 'accept') {
-        if (res.chapter) {
+      if (req.decision === 'accept' && res.chapter) {
+        if (
+          activeDocRef.current.kind === 'chapter' &&
+          activeDocRef.current.id === res.chapter.meta.id
+        ) {
           setChapterDoc(res.chapter);
-          setChapters((prev) =>
-            prev.map((c) => (c.id === res.chapter!.meta.id ? res.chapter!.meta : c)),
-          );
-        } else {
-          const fresh = await client.getChapter(req.chapterId);
-          setChapterDoc(fresh);
-          const list = await client.listChapters().catch(() => null);
-          if (list) setChapters(list);
         }
+        setChapters((prev) =>
+          prev.map((c) =>
+            c.id === res.chapter!.meta.id ? res.chapter!.meta : c,
+          ),
+        );
       }
     },
     [client],
@@ -331,12 +356,6 @@ export function App() {
       setAuditLoading(false);
     }
   }, [client]);
-
-  const handleAbortChat = useCallback(() => {
-    abortControllerRef.current?.abort();
-    abortControllerRef.current = null;
-    setStreaming(false);
-  }, []);
 
   const handleAddQuote = useCallback((quote: TextQuote) => {
     setQuotes((prev) => {
@@ -433,6 +452,7 @@ export function App() {
       setMessages((prev) => [...prev, userMsg, assistantStub]);
 
       if (!client) return;
+      abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
       setStreaming(true);
@@ -561,6 +581,7 @@ export function App() {
           {
             sessionId: sessionIdRef.current,
             messages: historyPayload,
+            assistantMessageId: assistantId,
             ...(activeDoc.kind === 'chapter'
               ? { activeChapterId: activeDoc.id }
               : {}),
@@ -619,14 +640,13 @@ export function App() {
         activeDoc.kind !== 'chapter' ||
         activeDoc.id !== suggestion.chapterId
       ) {
-        setActiveDoc({ kind: 'chapter', id: suggestion.chapterId });
-        void loadChapterById(suggestion.chapterId);
+        handleSelectDoc({ kind: 'chapter', id: suggestion.chapterId });
       }
       if (layoutMode === 'focus-chat') {
         setLayoutMode('split');
       }
     },
-    [activeDoc, layoutMode, loadChapterById],
+    [activeDoc, handleSelectDoc, layoutMode],
   );
 
   const activeChapterTitle = useMemo(() => {
@@ -763,61 +783,66 @@ export function App() {
             </div>
           </header>
 
-          {/* Dual-pane workspace */}
+          {/* Dual-pane workspace — keep both panes mounted across focus modes so unsaved edits & drafts survive */}
           <main className="flex min-h-0 flex-1 overflow-hidden">
-            {layoutMode !== 'focus-editor' && (
-              <div
-                className={
-                  layoutMode === 'focus-chat'
+            <div
+              hidden={layoutMode === 'focus-editor'}
+              className={
+                layoutMode === 'focus-editor'
+                  ? 'hidden'
+                  : layoutMode === 'focus-chat'
                     ? 'mx-auto h-full w-full max-w-3xl'
                     : 'h-full w-[38%] min-w-[340px] max-w-[520px] shrink-0'
-                }
-              >
-                <ChatPane
-                  messages={messages}
-                  streaming={streaming}
-                  chatMode={chatMode}
-                  writeContext={writeContext}
-                  wikiDocs={wikiDocs}
-                  quotes={quotes}
-                  composerFocusTick={composerFocusTick}
-                  activeChapterTitle={activeChapterTitle}
-                  hasActiveChapter={activeDoc.kind === 'chapter' && chapterDoc !== null}
-                  modelConfig={modelConfig}
-                  onChatModeChange={setChatMode}
-                  onWriteContextChange={setWriteContext}
-                  onRemoveQuote={handleRemoveQuote}
-                  onClearQuotes={handleClearQuotes}
-                  onSend={handleSendChat}
-                  onAbort={handleAbortChat}
-                  onPreviewContext={handlePreviewContext}
-                  onAppendToChapter={handleAppendToChapter}
-                  onJumpToSuggestion={handleJumpToSuggestion}
-                  onOpenSettings={() => setSettingsOpen(true)}
-                />
-              </div>
-            )}
+              }
+            >
+              <ChatPane
+                messages={messages}
+                streaming={streaming}
+                chatMode={chatMode}
+                writeContext={writeContext}
+                wikiDocs={wikiDocs}
+                quotes={quotes}
+                composerFocusTick={composerFocusTick}
+                activeChapterTitle={activeChapterTitle}
+                hasActiveChapter={activeDoc.kind === 'chapter' && chapterDoc !== null}
+                modelConfig={modelConfig}
+                onChatModeChange={setChatMode}
+                onWriteContextChange={setWriteContext}
+                onRemoveQuote={handleRemoveQuote}
+                onClearQuotes={handleClearQuotes}
+                onSend={handleSendChat}
+                onAbort={handleAbortChat}
+                onPreviewContext={handlePreviewContext}
+                onAppendToChapter={handleAppendToChapter}
+                onJumpToSuggestion={handleJumpToSuggestion}
+                onOpenSettings={() => setSettingsOpen(true)}
+              />
+            </div>
 
-            {layoutMode !== 'focus-chat' && (
-              <div className="min-w-0 flex-1">
-                <ManuscriptPane
-                  chapters={chapters}
-                  activeDoc={activeDoc}
-                  chapterDoc={chapterDoc}
-                  outline={outline}
-                  wikiDocs={wikiDocs}
-                  suggestions={suggestions}
-                  activeSuggestionId={activeSuggestionId}
-                  savingChapter={savingChapter}
-                  onSelectDoc={handleSelectDoc}
-                  onSelectSuggestion={setActiveSuggestionId}
-                  onSaveChapter={handleSaveChapter}
-                  onApplySuggestion={handleApplySuggestion}
-                  onCreateChapter={handleCreateChapter}
-                  onQuoteSelection={handleAddQuote}
-                />
-              </div>
-            )}
+            <div
+              hidden={layoutMode === 'focus-chat'}
+              className={
+                layoutMode === 'focus-chat' ? 'hidden' : 'min-w-0 flex-1'
+              }
+            >
+              <ManuscriptPane
+                chapters={chapters}
+                activeDoc={activeDoc}
+                chapterDoc={chapterDoc}
+                outline={outline}
+                wikiDocs={wikiDocs}
+                suggestions={suggestions}
+                activeSuggestionId={activeSuggestionId}
+                savingChapter={savingChapter}
+                editorBridgeRef={editorBridgeRef}
+                onSelectDoc={handleSelectDoc}
+                onSelectSuggestion={setActiveSuggestionId}
+                onSaveChapter={handleSaveChapter}
+                onApplySuggestion={handleApplySuggestion}
+                onCreateChapter={handleCreateChapter}
+                onQuoteSelection={handleAddQuote}
+              />
+            </div>
           </main>
 
           <UndoCapsule

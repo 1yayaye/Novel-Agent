@@ -33,6 +33,7 @@ export interface SearchHit {
  */
 export class IndexDb {
   private readonly db: Database.Database;
+  private closed = false;
 
   constructor(dbPath: string) {
     this.db = new Database(dbPath);
@@ -159,9 +160,9 @@ export class IndexDb {
 
   /**
    * Full-text search across chapters, outline, and wiki.
-   * Uses FTS5 trigram MATCH for queries >= 3 characters (including Chinese),
-   * and falls back transparently to substring matching for 1-2 character queries
-   * where SQLite trigram cannot form a 3-gram token.
+   * Splits whitespace-separated terms so multi-keyword queries match via AND:
+   * - Terms >= 3 characters use SQLite FTS5 trigram MATCH.
+   * - 1-2 character terms are matched via SQL LIKE fallback (trigram cannot index < 3 chars).
    */
   search(rawQuery: string, limit = 10): SearchHit[] {
     const query = rawQuery.trim();
@@ -169,25 +170,49 @@ export class IndexDb {
       return [];
     }
     const clampedLimit = Math.max(1, Math.min(50, Math.floor(limit)));
-    const charLength = Array.from(query).length;
+    const terms = query.split(/\s+/).filter(Boolean);
+    const ftsTerms = terms.filter((t) => Array.from(t).length >= 3);
+    const shortTerms = terms.filter((t) => Array.from(t).length < 3);
 
-    if (charLength >= 3) {
-      const escapedPhrase = `"${query.replaceAll('"', '""')}"`;
+    if (ftsTerms.length > 0) {
+      const matchExpr = ftsTerms.map((t) => `"${t.replaceAll('"', '""')}"`).join(' AND ');
+      const shortClauses = shortTerms
+        .map(() => `(d.content LIKE ? ESCAPE '\\' OR d.title LIKE ? ESCAPE '\\')`)
+        .join(' AND ');
+      const shortParams = shortTerms.flatMap((t) => {
+        const pat = `%${escapeLike(t)}%`;
+        return [pat, pat];
+      });
+
+      const sql =
+        shortTerms.length > 0
+          ? `SELECT
+               documents_fts.doc_id AS docId,
+               documents_fts.doc_type AS docType,
+               documents_fts.path AS path,
+               documents_fts.title AS title,
+               snippet(documents_fts, 4, '【', '】', '...', 24) AS contentSnippet,
+               snippet(documents_fts, 3, '【', '】', '...', 12) AS titleSnippet
+             FROM documents_fts
+             JOIN documents d ON d.doc_id = documents_fts.doc_id
+             WHERE documents_fts MATCH ? AND ${shortClauses}
+             ORDER BY bm25(documents_fts)
+             LIMIT ?`
+          : `SELECT
+               doc_id AS docId,
+               doc_type AS docType,
+               path,
+               title,
+               snippet(documents_fts, 4, '【', '】', '...', 24) AS contentSnippet,
+               snippet(documents_fts, 3, '【', '】', '...', 12) AS titleSnippet
+             FROM documents_fts
+             WHERE documents_fts MATCH ?
+             ORDER BY bm25(documents_fts)
+             LIMIT ?`;
+
       const rows = this.db
-        .prepare(
-          `SELECT
-             doc_id AS docId,
-             doc_type AS docType,
-             path,
-             title,
-             snippet(documents_fts, 4, '【', '】', '...', 24) AS contentSnippet,
-             snippet(documents_fts, 3, '【', '】', '...', 12) AS titleSnippet
-           FROM documents_fts
-           WHERE documents_fts MATCH ?
-           ORDER BY bm25(documents_fts)
-           LIMIT ?`,
-        )
-        .all(escapedPhrase, clampedLimit) as Array<{
+        .prepare(sql)
+        .all(matchExpr, ...shortParams, clampedLimit) as Array<{
         docId: string;
         docType: IndexedDocType;
         path: string;
@@ -205,15 +230,21 @@ export class IndexDb {
       }));
     }
 
-    const likePattern = `%${escapeLike(query)}%`;
+    const clauses = shortTerms
+      .map(() => `(content LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\')`)
+      .join(' AND ');
+    const params = shortTerms.flatMap((t) => {
+      const pat = `%${escapeLike(t)}%`;
+      return [pat, pat];
+    });
     const rows = this.db
       .prepare(
         `SELECT doc_id AS docId, doc_type AS docType, path, title, content
          FROM documents
-         WHERE content LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\'
+         WHERE ${clauses}
          LIMIT ?`,
       )
-      .all(likePattern, likePattern, clampedLimit) as Array<{
+      .all(...params, clampedLimit) as Array<{
       docId: string;
       docType: IndexedDocType;
       path: string;
@@ -221,12 +252,13 @@ export class IndexDb {
       content: string;
     }>;
 
+    const primaryTerm = shortTerms[0] ?? query;
     return rows.map((row) => ({
       docId: row.docId,
       docType: row.docType,
       path: row.path,
       title: row.title,
-      snippet: buildExcerpt(row.content || row.title, query),
+      snippet: buildExcerpt(row.content || row.title, primaryTerm),
     }));
   }
 
@@ -307,7 +339,15 @@ export class IndexDb {
     tx(messages);
   }
 
+  isClosed(): boolean {
+    return this.closed;
+  }
+
   close(): void {
+    if (this.closed) {
+      return;
+    }
+    this.closed = true;
     this.db.close();
   }
 }

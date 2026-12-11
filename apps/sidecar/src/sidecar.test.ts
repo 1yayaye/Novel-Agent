@@ -1441,4 +1441,125 @@ describe('@novel-agent/sidecar', () => {
     await chatAgentRes.text();
     expect(capturedSystems[1]).toBe(previewAgent.systemPrompt);
   });
+
+  it('enforces suggestion uniqueness, supports multi-keyword search_book, guards grep_book, and safely switches projects during active chat', async () => {
+    const projectA = createTempDir();
+    const projectB = createTempDir();
+    cleanupDirs.push(projectA, projectB);
+
+    const storeA = ProjectStore.open(projectA);
+    try {
+      storeA.saveChapter(
+        '001-chapter',
+        '# 第一章\n\n他说了一声好。接着他又说了一声好。\n林渊在青云山秘境中拔出霜月剑，一剑斩开寒雾。\n',
+      );
+
+      // 1) Suggestion uniqueness: rejects missing or ambiguous originalText
+      expect(() =>
+        storeA.createSuggestion({
+          chapterId: '001-chapter',
+          originalText: '不存在的句子',
+          proposedText: '改写',
+          rationale: '测试未命中',
+        }),
+      ).toThrow(/not found/i);
+
+      expect(() =>
+        storeA.createSuggestion({
+          chapterId: '001-chapter',
+          originalText: '说了一声好',
+          proposedText: '点头应下',
+          rationale: '测试歧义多命中',
+        }),
+      ).toThrow(/multiple locations/i);
+
+      const uniqueSug = storeA.createSuggestion({
+        chapterId: '001-chapter',
+        originalText: '他说了一声好。',
+        proposedText: '他低声应了一句。',
+        rationale: '唯一命中',
+      });
+      expect(uniqueSug.status).toBe('pending');
+
+      // 2) Multi-keyword space-separated search_book (3+ char & 2-char mix)
+      const multiLong = storeA.searchBook('青云山秘境 霜月剑');
+      expect(multiLong.length).toBe(1);
+      expect(multiLong[0]?.docId).toBe('chapter:001-chapter');
+
+      const mixedShort = storeA.searchBook('霜月剑 寒雾');
+      expect(mixedShort.length).toBe(1);
+      expect(mixedShort[0]?.docId).toBe('chapter:001-chapter');
+
+      const multiShort = storeA.searchBook('林渊 寒雾');
+      expect(multiShort.length).toBe(1);
+      expect(multiShort[0]?.docId).toBe('chapter:001-chapter');
+
+      // 3) grep_book guards overly long patterns & nested quantifier ReDoS
+      expect(() => storeA.grepBook({ pattern: 'a'.repeat(300) })).toThrow(/maximum length/i);
+      expect(() =>
+        storeA.grepBook({ pattern: '(a+)+$', isRegex: true }),
+      ).toThrow(/nested quantifiers/i);
+    } finally {
+      storeA.close();
+    }
+
+    // 4) Switching project while chat stream is in flight aborts chat cleanly without SqliteError
+    const slowModel = new MockLanguageModelV1({
+      doStream: async ({ abortSignal }) => {
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: 'text-delta', textDelta: '生成中...' });
+            const timer = setTimeout(() => {
+              controller.enqueue({
+                type: 'finish',
+                finishReason: 'stop',
+                usage: { promptTokens: 10, completionTokens: 5 },
+              });
+              controller.close();
+            }, 10_000);
+            abortSignal?.addEventListener(
+              'abort',
+              () => {
+                clearTimeout(timer);
+                controller.error(new Error('Aborted'));
+              },
+              { once: true },
+            );
+          },
+        });
+        return { stream, rawCall: { rawPrompt: null, rawSettings: {} } };
+      },
+    });
+
+    const srv = await bootServer(slowModel);
+    await fetch(`${srv.baseUrl}/project/open`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ path: projectA }),
+    });
+
+    const inFlightChat = fetch(`${srv.baseUrl}/chat`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        sessionId: 'sess-switch-project',
+        assistantMessageId: 'assistant-shared-id',
+        messages: [{ id: 'u1', role: 'user', content: '写一段长文' }],
+        modelConfig: { provider: 'openai-compatible', model: 'mock-slow' },
+      }),
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+
+    const switchRes = await fetch(`${srv.baseUrl}/project/open`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ path: projectB }),
+    });
+    expect(switchRes.status).toBe(200);
+
+    const chatRes = await inFlightChat;
+    const events = parseSseBody(await chatRes.text());
+    expect(events.some((e) => e.type === 'done' && e.finishReason === 'aborted')).toBe(true);
+  });
 });
