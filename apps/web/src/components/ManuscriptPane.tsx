@@ -73,6 +73,9 @@ const QUOTE_BUTTON_SPRING = {
 };
 
 const KEYBOARD_SELECTION_DEBOUNCE_MS = 180;
+const QUOTE_BUTTON_SIZE = 28;
+const QUOTE_BUTTON_OFFSET_X = 20;
+const QUOTE_BUTTON_EDGE_MARGIN = 12;
 
 interface SelectionQuoteAnchor {
   text: string;
@@ -150,16 +153,33 @@ export function ManuscriptPane({
       let left = 16;
       if (container) {
         try {
-          const coords = ed.view.coordsAtPos(to);
+          // Associate with the character before `to` (`side = -1`) so multi-line or wrapped selections
+          // stay anchored to the exact end of the last selected line.
+          const coords = ed.view.coordsAtPos(to, -1);
           const rect = container.getBoundingClientRect();
           if (
             Number.isFinite(coords.top) &&
+            Number.isFinite(coords.bottom) &&
             Number.isFinite(coords.right) &&
             rect.width > 0
           ) {
-            const rawTop = coords.top - rect.top + container.scrollTop - 6;
-            const rawLeft = coords.right - rect.left + container.scrollLeft + 8;
-            const maxLeft = Math.max(8, container.clientWidth - 40);
+            const lineCenterY = (coords.top + coords.bottom) / 2;
+            const rawTop =
+              lineCenterY -
+              rect.top +
+              container.scrollTop -
+              QUOTE_BUTTON_SIZE / 2;
+            const rawLeft =
+              coords.right -
+              rect.left +
+              container.scrollLeft +
+              QUOTE_BUTTON_OFFSET_X;
+            const maxLeft = Math.max(
+              8,
+              container.clientWidth -
+                QUOTE_BUTTON_SIZE -
+                QUOTE_BUTTON_EDGE_MARGIN,
+            );
             top = Math.max(8, rawTop);
             left = Math.min(Math.max(8, rawLeft), maxLeft);
           }
