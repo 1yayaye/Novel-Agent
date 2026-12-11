@@ -83,8 +83,8 @@ describe('Ticket 03: Empty Chapter State Card & Blank Project Crash Guard', () =
     const cssPath = resolve(__dirname, '../src/renderer/styles/index.css')
     const css = readFileSync(cssPath, 'utf8')
 
-    // Base container and card styling
-    expect(css).toContain('.empty-chapter-container{flex:1;height:100%;display:grid;place-items:center')
+    // Base container and card styling (scrollable flex container without height:100% lock)
+    expect(css).toContain('.empty-chapter-container{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow-y:auto}')
     expect(css).toContain('.empty-chapter-card{max-width:460px;width:100%')
     expect(css).toContain('.empty-chapter-title{margin:0 0 10px;font-size:20px;font-weight:700')
     expect(css).toContain('.empty-chapter-icon-wrapper{display:grid;place-items:center;width:72px;height:72px;border-radius:50%')

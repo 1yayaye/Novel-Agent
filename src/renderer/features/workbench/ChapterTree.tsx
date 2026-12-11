@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Plus, Search, MoreVertical, Trash2, Edit3, ArrowUp, ArrowDown, FileText } from 'lucide-react'
+import { Plus, Search, MoreVertical, Trash2, Edit3, ArrowUp, ArrowDown } from 'lucide-react'
 import type { ChapterHeader } from '../../../shared/project'
 import { getChapterNumber } from '../../utils/chapter-numbering'
 import { Button } from '@appica/ui-react/button'
@@ -44,9 +44,9 @@ export function ChapterTree({
   const totalWords = chapters.reduce((acc, c) => acc + (c.characterCount || 0), 0)
 
   return (
-    <div data-tour="chapter-panel" className="flex flex-col h-full bg-[#faf8f5] border-r border-[#e5ddd3] w-64 select-none shrink-0">
+    <div data-tour="chapter-panel" className="flex flex-col h-full min-h-0 bg-[#faf8f5] border-r border-[#e5ddd3] w-64 select-none shrink-0">
       {/* Header with Title and Add Button */}
-      <div className="p-3 border-b border-[#e5ddd3] flex items-center justify-between">
+      <div className="p-3 border-b border-[#e5ddd3] flex items-center justify-between shrink-0">
         <div>
           <h2 className="text-xs font-bold text-[#2c2523] font-serif">章节目录</h2>
           <div className="text-[11px] text-[#7d6b59]">
@@ -66,20 +66,21 @@ export function ChapterTree({
       </div>
 
       {/* Quick Search */}
-      <div className="p-2 border-b border-[#e5ddd3]/60">
+      <div className="p-2 border-b border-[#e5ddd3]/60 shrink-0">
         <div className="relative flex items-center">
           <Search size={13} className="absolute left-2.5 text-[#baa997] z-10 pointer-events-none" />
           <Input
+            inputSize="sm"
             value={filterQuery}
             onChange={(e) => setFilterQuery(e.target.value)}
             placeholder="搜索章节..."
-            className="w-full pl-7 pr-2.5 py-1 text-xs bg-[#efe6da]/60 hover:bg-[#efe6da] focus:bg-white border border-[#dacdbe] rounded-lg text-[#2c2523] placeholder:text-[#baa997] focus:outline-none focus:ring-1 focus:ring-[#2d6a4f]/40 transition-colors"
+            className="h-7 w-full pl-7 pr-2.5 py-1 text-xs bg-[#efe6da]/60 hover:bg-[#efe6da] focus:bg-white border border-[#dacdbe] rounded-lg text-[#2c2523] placeholder:text-[#baa997] focus:outline-none focus:ring-1 focus:ring-[#2d6a4f]/40 transition-colors"
           />
         </div>
       </div>
 
       {/* Chapter List */}
-      <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
+      <div className="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-0.5">
         {filteredChapters.length === 0 ? (
           <div className="py-8 text-center text-xs text-[#baa997]">
             {filterQuery ? '未找到匹配章节' : '暂无章节'}
@@ -105,9 +106,10 @@ export function ChapterTree({
                   <span className={`text-[10px] w-5 text-center font-mono shrink-0 ${isSelected ? 'text-[#2d6a4f] font-bold' : 'text-[#baa997]'}`}>
                     {chapterNum !== undefined ? chapterNum : '•'}
                   </span>
-                  <div className="truncate flex-1">
+                  <div className="truncate flex-1 min-w-0">
                     {editingId === chapter.id ? (
                       <Input
+                        inputSize="sm"
                         autoFocus
                         value={editingTitle}
                         onChange={(e) => setEditingTitle(e.target.value)}
@@ -130,16 +132,16 @@ export function ChapterTree({
                           setEditingId(null)
                         }}
                         onClick={(e) => e.stopPropagation()}
-                        className="w-full px-1.5 py-0.5 text-xs bg-white border border-[#2d6a4f] rounded text-[#2c2523] focus:outline-none"
+                        className="h-6 w-full px-1.5 py-0 text-xs bg-white border border-[#2d6a4f] rounded text-[#2c2523] focus:outline-none"
                       />
                     ) : (
-                      <span className="truncate">{chapter.title || numLabel}</span>
+                      <span className="truncate block">{chapter.title || numLabel}</span>
                     )}
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
-                  <span className="text-[10px] text-[#baa997] font-mono group-hover:hidden">
+                <div className="relative flex items-center justify-end shrink-0 min-w-6">
+                  <span className="text-[10px] text-[#baa997] font-mono tabular-nums transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-has-data-popup-open:opacity-0">
                     {chapter.characterCount ? `${chapter.characterCount}` : '0'}
                   </span>
 
@@ -150,14 +152,15 @@ export function ChapterTree({
                         <Button
                           variant="ghost"
                           size="icon-sm"
+                          aria-label="章节操作"
                           onClick={(e) => e.stopPropagation()}
-                          className="p-1 rounded-md text-[#7d6b59] hover:bg-[#dacdbe]/60 hidden group-hover:flex transition-colors h-6 w-6"
+                          className="absolute right-0 p-1 rounded-md text-[#7d6b59] hover:bg-[#dacdbe]/60 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100 transition-opacity h-6 w-6"
                         >
                           <MoreVertical size={13} />
                         </Button>
                       }
                     />
-                    <DropdownMenuContent align="end" className="w-36">
+                    <DropdownMenuContent align="end" className="w-36" onClick={(e) => e.stopPropagation()}>
                       <DropdownMenuItem
                         onClick={() => {
                           if (isReadOnly) return

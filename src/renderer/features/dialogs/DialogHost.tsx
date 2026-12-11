@@ -13,7 +13,7 @@ import { ExportDialog } from '../../components/dialogs/ExportDialog'
 import { CandidateReviewDialog } from '../../components/dialogs/CandidateReviewDialog'
 import { SearchDialog } from '../../components/dialogs/SearchDialog'
 import { ChatWorkbenchDialog } from '../../components/dialogs/ChatWorkbenchDialog'
-import { SpotlightTour, DEFAULT_TOUR_STEPS } from '../../components/dialogs/SpotlightTour'
+import { SpotlightTour, DEFAULT_TOUR_STEPS, type TourSceneDialog, type TourStep } from '../../components/dialogs/SpotlightTour'
 import { OutlineEditorDialog } from '../../components/dialogs/OutlineEditorDialog'
 import { SynopsisDialog } from '../../components/dialogs/SynopsisDialog'
 import { KnowledgeBaseDialog } from '../../components/dialogs/KnowledgeBaseDialog'
@@ -46,12 +46,34 @@ export function DialogHost({
   const { activeDialog, closeDialog, dialogPayload, openDialog } = useWorkbenchStore()
   const { project, chapters, selectedChapterId, loadProject } = useProjectStore()
   const { showToast } = useToast()
+  const [tourSceneDialog, setTourSceneDialog] = React.useState<TourSceneDialog>(null)
+  const isTourActive = activeDialog === 'tour'
+
+  React.useEffect(() => {
+    if (!isTourActive) {
+      setTourSceneDialog(null)
+    }
+  }, [isTourActive])
+
+  const handleCloseTour = React.useCallback(() => {
+    setTourSceneDialog(null)
+    closeDialog()
+  }, [closeDialog])
+
+  const handleTourStepChange = React.useCallback((_index: number, step: TourStep) => {
+    setTourSceneDialog(step.sceneDialog ?? null)
+  }, [])
 
   if (!project) return null
 
   const sessionId = project.sessionId
   const isReadOnly = project.mode === 'read_only'
   const creationPayload: CreationDialogPayload = typeof dialogPayload === 'object' && dialogPayload !== null ? dialogPayload as CreationDialogPayload : {}
+  const showConnection = activeDialog === 'connection' || (isTourActive && tourSceneDialog === 'connection')
+  const showChat = activeDialog === 'chat' || (isTourActive && tourSceneDialog === 'chat')
+  const showOutline = activeDialog === 'outline' || (isTourActive && tourSceneDialog === 'outline')
+  const showKnowledge = activeDialog === 'knowledge' || (isTourActive && tourSceneDialog === 'knowledge')
+  const showContext = activeDialog === 'context' || (isTourActive && tourSceneDialog === 'context')
   const refreshChapters = async () => {
     const list = await window.novelAgent.chapter.list({ sessionId })
     if (useProjectStore.getState().project?.sessionId === sessionId) useProjectStore.getState().setChapters(list)
@@ -61,7 +83,7 @@ export function DialogHost({
     if (useProjectStore.getState().project?.sessionId !== sessionId) return
     for (const task of list) {
       const existing = useTaskStore.getState().tasks.find((item) => item.id === task.id)
-      useTaskStore.getState().updateOrAddTask({ id: task.id, type: task.type, title: existing?.title || taskTypeLabel[task.type] || task.type, status: task.state, progress: task.state === 'completed' ? 100 : existing?.progress ?? 0, message: task.errorMessage || undefined, createdAt: task.createdAt })
+      useTaskStore.getState().updateOrAddTask({ id: task.id, type: task.type, title: existing?.title || taskTypeLabel[task.type] || task.type, status: task.state, progress: task.state === 'completed' ? 1 : existing?.progress ?? 0, message: task.errorMessage || undefined, createdAt: task.createdAt })
     }
   }
   const analysisInitialType =
@@ -71,13 +93,14 @@ export function DialogHost({
 
   return (
     <>
-      {activeDialog === 'connection' && (
+      {showConnection && (
         <ConnectionDialog
           sessionId={sessionId}
           initialRoutes={project.taskRoutes || []}
           isReadOnly={isReadOnly}
-           canUsePipelines={Boolean(project.capabilities?.analysisPipelines)}
-          onClose={closeDialog}
+          canUsePipelines={Boolean(project.capabilities?.analysisPipelines)}
+          tourMode={isTourActive}
+          onClose={isTourActive ? handleCloseTour : closeDialog}
           onRoutesChanged={() => {}}
         />
       )}
@@ -145,18 +168,19 @@ export function DialogHost({
         />
       )}
 
-      {activeDialog === 'chat' && (
+      {showChat && (
         <ChatWorkbenchDialog
           sessionId={sessionId}
           chapters={chapters}
           activeChapterId={selectedChapterId || undefined}
           isReadOnly={isReadOnly}
+          tourMode={isTourActive}
           initialPrompt={
             typeof dialogPayload === 'object' && dialogPayload && 'initialPrompt' in dialogPayload
               ? (dialogPayload as any).initialPrompt
               : undefined
           }
-          onClose={closeDialog}
+          onClose={isTourActive ? handleCloseTour : closeDialog}
           onNavigateChapter={(chapterId, offset, length) => { closeDialog(); onNavigateSearch?.(chapterId, offset, length) }}
           onInspectContext={(contextPackageId) => openDialog('context', { contextPackageId })}
           onOpenOutlineEditor={(chapterId) => openDialog('outline', { chapterId })}
@@ -169,21 +193,22 @@ export function DialogHost({
         />
       )}
 
-      {activeDialog === 'tour' && (
+      {isTourActive && (
         <SpotlightTour
           isOpen={true}
           steps={DEFAULT_TOUR_STEPS}
-          onClose={closeDialog}
+          onClose={handleCloseTour}
+          onStepChange={handleTourStepChange}
         />
       )}
 
-      {activeDialog === 'outline' && (
+      {showOutline && (
         <OutlineEditorDialog
           sessionId={sessionId}
           chapters={chapters}
           initialChapterId={creationPayload.chapterId || creationPayload.target?.chapterId || selectedChapterId || undefined}
           isReadOnly={isReadOnly}
-          onClose={closeDialog}
+          onClose={isTourActive ? handleCloseTour : closeDialog}
           onLaunchAnalysis={() => openDialog('analysis')}
         />
       )}
@@ -200,11 +225,11 @@ export function DialogHost({
         />
       )}
 
-      {activeDialog === 'knowledge' && (
+      {showKnowledge && (
         <KnowledgeBaseDialog
           sessionId={sessionId}
           isReadOnly={isReadOnly}
-          onClose={closeDialog}
+          onClose={isTourActive ? handleCloseTour : closeDialog}
         />
       )}
 
@@ -238,7 +263,7 @@ export function DialogHost({
         />
       )}
 
-      {activeDialog === 'context' && (
+      {showContext && (
         <ContextPreviewDialog
           sessionId={sessionId}
           chapters={chapters}
@@ -253,7 +278,8 @@ export function DialogHost({
           initialConnectionId={creationPayload.connectionId}
           chatSessionId={creationPayload.chatSessionId || creationPayload.target?.chatId}
           contextPackageId={creationPayload.contextPackageId}
-          onClose={closeDialog}
+          tourMode={isTourActive}
+          onClose={isTourActive ? handleCloseTour : closeDialog}
           onStartCreation={isReadOnly ? undefined : async (contextPackageId, taskType) => {
             const started = await window.novelAgent.creation.start({ sessionId, contextPackageId })
             useTaskStore.getState().addTask({ id: started.taskId, type: taskType, title: taskTypeLabel[taskType] || taskType, progress: 0, status: 'running' })

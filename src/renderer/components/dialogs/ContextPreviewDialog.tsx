@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { AlertTriangle, Copy, Eye, RotateCw, Sparkles, Sliders } from 'lucide-react'
 import {
   ChapterHeader,
@@ -13,11 +13,11 @@ import {
 } from '../../../shared/project'
 import { errorText } from '../../utils/formatters'
 import { getChapterNumber } from '../../utils/chapter-numbering'
+import { taskTypeLabel } from '../../utils/constants'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@appica/ui-react/dialog'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@appica/ui-react/tabs'
 import { Button } from '@appica/ui-react/button'
 import { Badge } from '@appica/ui-react/badge'
-import { Card } from '@appica/ui-react/card'
 import { ScrollArea } from '@appica/ui-react/scroll-area'
 import { Input } from '@appica/ui-react/input'
 import { Textarea } from '@appica/ui-react/textarea'
@@ -37,6 +37,21 @@ const EXCLUSION_REASONS = {
   invalid_source: '来源无效'
 }
 
+const CONTEXT_TASK_TYPE_ITEMS: Record<string, string> = {
+  continue: '正文续写 (continue)',
+  rewrite: '选区重写 (rewrite)',
+  polish: '文字润色 (polish)',
+  chat: '项目问答 (chat)',
+  knowledge: '知识提取 (knowledge)',
+  report: '文学报告 (report)'
+}
+
+const CREATIVITY_ITEMS: Record<'low' | 'medium' | 'high', string> = {
+  low: '保守承接',
+  medium: '适度拓展',
+  high: '积极探索'
+}
+
 export function ContextPreviewDialog({
   sessionId,
   chapters,
@@ -51,6 +66,7 @@ export function ContextPreviewDialog({
   initialConnectionId,
   contextPackageId,
   chatSessionId,
+  tourMode = false,
   onClose,
   onStartCreation,
   onOpenConnections,
@@ -69,6 +85,7 @@ export function ContextPreviewDialog({
   initialConnectionId?: string
   contextPackageId?: string
   chatSessionId?: string
+  tourMode?: boolean
   onClose: () => void
   onStartCreation?: (contextPackageId: string, taskType: TaskType) => void | Promise<void>
   onOpenConnections?: () => void
@@ -206,9 +223,38 @@ export function ContextPreviewDialog({
   const activePresetName = contextPackage?.promptSnapshot.activePreset?.name ?? '无活跃预设（默认回退）'
   const snapshotBudget = contextPackage?.promptSnapshot.budget
 
+  const taskTypeItems = useMemo(
+    () =>
+      taskType in CONTEXT_TASK_TYPE_ITEMS
+        ? CONTEXT_TASK_TYPE_ITEMS
+        : { ...CONTEXT_TASK_TYPE_ITEMS, [taskType]: `${taskTypeLabel[taskType] || taskType} (${taskType})` },
+    [taskType]
+  )
+  const chapterItems = useMemo(
+    () =>
+      Object.fromEntries(
+        chapters.map((c, index) => {
+          const n = getChapterNumber(chapters, index)
+          return [c.id, `${n === undefined ? '' : `${n}. `}${c.title} (v${c.version})`]
+        })
+      ),
+    [chapters]
+  )
+  const connectionItems = useMemo(
+    () => Object.fromEntries(connections.map((c) => [c.id, `${c.name} (${c.model})`])),
+    [connections]
+  )
+  const presetItems = useMemo(
+    () => ({
+      none: '(不使用预设)',
+      ...Object.fromEntries(presets.map((p) => [p.id, `${p.name} (${p.taskType})`]))
+    }),
+    [presets]
+  )
+
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent frame={false} className="flex flex-col w-[90vw] max-w-[90vw] h-[90vh]" closeLabel="关闭">
+    <Dialog open modal={!tourMode} disablePointerDismissal={tourMode} onOpenChange={(open) => { if (!open) onClose() }}>
+      <DialogContent frame={false} className="context-preview-dialog flex flex-col w-[90vw] max-w-[90vw] h-[90vh]" closeLabel="关闭">
         <DialogHeader>
           <DialogTitle>{contextPackageId ? '历史上下文消息与冻结预算' : '上下文装配预览与 Token 预算'}</DialogTitle>
           <DialogDescription>
@@ -216,20 +262,21 @@ export function ContextPreviewDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {error && <p className="inline-error text-xs text-red-600 px-6">{error}</p>}
+        {error && <p className="inline-error text-xs text-red-600 mx-6 shrink-0">{error}</p>}
 
-        <div className="flex flex-1 gap-5 overflow-hidden border-t border-[#e5ddd3] pt-3 px-6">
+        <div className="flex flex-1 min-h-0 gap-5 overflow-hidden border-t border-[#e5ddd3] pt-3 px-6">
           {/* Controls Left Column */}
-          {!contextPackageId && <div className="flex w-80 flex-col gap-3 border-r border-[#e5ddd3] pr-4 shrink-0">
-            <ScrollArea className="flex-1 pr-2">
+          {!contextPackageId && <div className="flex w-72 lg:w-80 flex-col min-h-0 gap-3 border-r border-[#e5ddd3] pr-4 shrink-0">
+            <ScrollArea className="flex-1 min-h-0 pr-2">
               <div className="flex flex-col gap-3 p-1 text-xs">
                 <div className="flex flex-col gap-1">
                   <label className="font-semibold text-[#7d6b59]">任务类型</label>
                   <Select
                     value={taskType}
+                    items={taskTypeItems}
                     onValueChange={(val) => setTaskType(val as TaskType)}
                   >
-                    <SelectTrigger className="rounded-lg border border-[#dacdbe] bg-white px-3 py-1.5 text-xs text-[#2c2523] outline-none">
+                    <SelectTrigger className="w-full min-w-0 rounded-lg border border-[#dacdbe] bg-white px-3 py-1.5 text-xs text-[#2c2523] outline-none">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -247,11 +294,12 @@ export function ContextPreviewDialog({
                   <label className="font-semibold text-[#7d6b59]">目标章节</label>
                   <Select
                     value={targetChapterId}
+                    items={chapterItems}
                     disabled={initialWorkflowType === 'creation_workflow'}
                     onValueChange={(val) => setTargetChapterId(val as string)}
                   >
-                    <SelectTrigger className="rounded-lg border border-[#dacdbe] bg-white px-3 py-1.5 text-xs text-[#2c2523] outline-none">
-                      <SelectValue />
+                    <SelectTrigger className="w-full min-w-0 rounded-lg border border-[#dacdbe] bg-white px-3 py-1.5 text-xs text-[#2c2523] outline-none">
+                      <SelectValue placeholder="选择目标章节..." />
                     </SelectTrigger>
                     <SelectContent>
                       {chapters.map((c, index) => {
@@ -291,10 +339,11 @@ export function ContextPreviewDialog({
                   ) : (
                     <Select
                       value={selectedConnectionId}
+                      items={connectionItems}
                       onValueChange={(val) => setSelectedConnectionId(val as string)}
                     >
-                      <SelectTrigger className="rounded-lg border border-[#dacdbe] bg-white px-3 py-1.5 text-xs text-[#2c2523] outline-none">
-                        <SelectValue />
+                      <SelectTrigger className="w-full min-w-0 rounded-lg border border-[#dacdbe] bg-white px-3 py-1.5 text-xs text-[#2c2523] outline-none">
+                        <SelectValue placeholder="选择模型连接..." />
                       </SelectTrigger>
                       <SelectContent>
                         {connections.map((c) => (
@@ -311,9 +360,10 @@ export function ContextPreviewDialog({
                   <label className="font-semibold text-[#7d6b59]">指令预设 (可选)</label>
                   <Select
                     value={selectedPresetId || 'none'}
+                    items={presetItems}
                     onValueChange={(val) => setSelectedPresetId(val === 'none' ? '' : (val as string))}
                   >
-                    <SelectTrigger className="rounded-lg border border-[#dacdbe] bg-white px-3 py-1.5 text-xs text-[#2c2523] outline-none">
+                    <SelectTrigger className="w-full min-w-0 rounded-lg border border-[#dacdbe] bg-white px-3 py-1.5 text-xs text-[#2c2523] outline-none">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -350,7 +400,7 @@ export function ContextPreviewDialog({
                 )}
 
                 <div className="grid grid-cols-2 gap-2">
-                  <div className="flex flex-col gap-1">
+                  <div className="flex flex-col gap-1 min-w-0">
                     <label className="font-semibold text-[#7d6b59]">目标字数</label>
                     <Input
                       type="number"
@@ -359,13 +409,14 @@ export function ContextPreviewDialog({
                       onChange={(e) => setTargetLength(Number(e.target.value) || 0)}
                     />
                   </div>
-                  <div className="flex flex-col gap-1">
+                  <div className="flex flex-col gap-1 min-w-0">
                     <label className="font-semibold text-[#7d6b59]">创意倾向</label>
                     <Select
                       value={creativity}
+                      items={CREATIVITY_ITEMS}
                       onValueChange={(val) => setCreativity(val as typeof creativity)}
                     >
-                      <SelectTrigger className="rounded-lg border border-[#dacdbe] bg-white px-2 py-1 text-xs text-[#2c2523] outline-none">
+                      <SelectTrigger className="w-full min-w-0 rounded-lg border border-[#dacdbe] bg-white px-2 py-1 text-xs text-[#2c2523] outline-none">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -415,7 +466,7 @@ export function ContextPreviewDialog({
           </div>}
 
           {/* Result Right Column */}
-          <div className="flex flex-1 flex-col overflow-hidden">
+          <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
             {!contextPackage ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center text-[#7d6b59]">
                 <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#efe6da] text-[#2d6a4f]">
@@ -429,10 +480,10 @@ export function ContextPreviewDialog({
                 </div>
               </div>
             ) : (
-              <div className="flex flex-1 flex-col overflow-hidden gap-3">
+              <div className="flex flex-1 min-h-0 flex-col overflow-hidden gap-3">
                 {/* Token Budget Meter */}
-                <Card className="flex flex-col gap-2 p-3 bg-white border-[#e5ddd3] shrink-0 text-xs max-h-[26vh] overflow-auto">
-                  <div className="flex items-center justify-between">
+                <div className="flex flex-col gap-2 rounded-xl border border-[#e5ddd3] bg-white p-3 shrink-0 text-xs max-h-[26vh] overflow-y-auto">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span>
                       Token 预算消耗：
                       <strong className="text-[#2c2523]">
@@ -441,7 +492,7 @@ export function ContextPreviewDialog({
                       / {contextPackage.availableInputTokens.toLocaleString()} Tokens
                     </span>
                     <span
-                      className={`font-bold ${
+                      className={`font-bold shrink-0 ${
                         tokenUsagePercent > 90
                           ? 'text-red-600'
                           : tokenUsagePercent > 75
@@ -452,7 +503,7 @@ export function ContextPreviewDialog({
                       {tokenUsagePercent}%
                     </span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#efe6da]">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#efe6da] shrink-0">
                     <div
                       className={`h-full transition-all ${
                         tokenUsagePercent > 90
@@ -464,16 +515,16 @@ export function ContextPreviewDialog({
                       style={{ width: `${tokenUsagePercent}%` }}
                     />
                   </div>
-                  <div className="flex items-center justify-between text-[11px] text-[#7d6b59]">
-                    <span>包含 {contextPackage.items.length} 个上下文条目</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#7d6b59]">
+                    <span className="shrink-0">包含 {contextPackage.items.length} 个上下文条目</span>
                     {contextPackage.excludedItems.length > 0 && (
-                      <span className="font-semibold text-red-600">
+                      <span className="font-semibold text-red-600 shrink-0">
                         已排除 {contextPackage.excludedItems.length} 个参考条目
                       </span>
                     )}
-                    <span>
+                    <span className="min-w-0 break-all">
                       指纹:{' '}
-                      <code className="font-mono text-[10px] text-[#54473b]">
+                      <code className="font-mono text-[10px] text-[#54473b] break-all">
                         {contextPackage.configurationFingerprint}
                       </code>
                     </span>
@@ -484,54 +535,54 @@ export function ContextPreviewDialog({
                     {contextPackage.creativity && <p>本次创意倾向：{CREATIVITY_DESCRIPTIONS[contextPackage.creativity.level]}</p>}
                     {snapshotBudget && <p>冻结预算：上下文窗口 {snapshotBudget.contextWindow.toLocaleString()} · 输出上限 {snapshotBudget.maxOutputTokens.toLocaleString()} · 安全余量 {Math.round(snapshotBudget.safetyMarginRatio * 100)}% · 估算系数 {snapshotBudget.tokenEstimationRatio} · 连接版本 v{snapshotBudget.connectionVersion}</p>}
                   </div>
-                </Card>
+                </div>
 
                 {contextPackage.warnings.length > 0 && (
                   <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800 shrink-0">
                     <AlertTriangle size={15} className="shrink-0" />
-                    <span>{contextPackage.warnings.join('；')}</span>
+                    <span className="min-w-0 break-words">{contextPackage.warnings.join('；')}</span>
                   </div>
                 )}
 
                 <Tabs
                   value={activeTab}
                   onValueChange={(v) => setActiveTab(v as typeof activeTab)}
-                  className="flex flex-1 min-h-0 flex-col overflow-hidden"
+                  className="flex flex-1 min-h-0 flex-col gap-2 overflow-hidden"
                 >
-                  <TabsList className="self-start">
+                  <TabsList className="self-start max-w-full flex-wrap shrink-0">
                     <TabsTrigger value="items">
                       上下文条目清单 ({contextPackage.items.length})
                     </TabsTrigger>
                     <TabsTrigger value="messages">实际请求消息 ({contextPackage.messages.length})</TabsTrigger>
                   </TabsList>
 
-                  <TabsContent value="items" className="flex-1 overflow-hidden mt-2">
-                    <ScrollArea className="h-full pr-2">
+                  <TabsContent value="items" className="flex flex-1 min-h-0 flex-col overflow-hidden mt-2">
+                    <ScrollArea className="flex-1 min-h-0 pr-2">
                       <div className="flex flex-col gap-2 p-1 pb-8">
                         {contextPackage.items.map((item) => (
-                          <Card
+                          <div
                             key={item.id}
-                            className="flex items-center justify-between p-3 bg-white border-[#e5ddd3] text-xs"
+                            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e5ddd3] bg-white p-3 text-xs"
                           >
-                            <div className="flex items-center gap-2.5 truncate">
-                              <Badge variant="secondary" title={`优先级等级: ${item.authorityLevel}`}>
+                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                              <Badge variant="secondary" className="shrink-0" title={`优先级等级: ${item.authorityLevel}`}>
                                 {item.authorityLevel}
                               </Badge>
-                              <strong className="text-[#2c2523] truncate">
+                              <strong className="text-[#2c2523] truncate" title={item.title || item.sourceType}>
                                 {item.title || item.sourceType}
                               </strong>
-                              <span className="text-[11px] text-[#7d6b59] truncate">
+                              <span className="text-[11px] text-[#7d6b59] truncate" title={item.selectionReason}>
                                 {item.selectionReason}
                               </span>
-                              <span className="text-[10px] text-[#7d6b59]" title={`来源：${item.sourceType} / ${item.sourceId}`}>{item.role || '资料'}{item.moduleId && ` · ${item.moduleId}`}</span>
+                              <span className="text-[10px] text-[#7d6b59] shrink-0 whitespace-nowrap" title={`来源：${item.sourceType} / ${item.sourceId}`}>{item.role || '资料'}{item.moduleId && ` · ${item.moduleId}`}</span>
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
                               {item.fixed && <Badge variant="primary">不可裁剪</Badge>}
-                              <span className="font-mono font-semibold text-[#54473b]">
+                              <span className="font-mono font-semibold text-[#54473b] whitespace-nowrap">
                                 ~{item.estimatedTokens} tokens
                               </span>
                             </div>
-                          </Card>
+                          </div>
                         ))}
 
                         {contextPackage.excludedItems.length > 0 && (
@@ -542,10 +593,10 @@ export function ContextPreviewDialog({
                             {contextPackage.excludedItems.map((ex, idx) => (
                               <div
                                 key={idx}
-                                className="flex items-center justify-between rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700"
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700"
                               >
-                                <span>{ex.title || ex.sourceType}</span>
-                                <span>{EXCLUSION_REASONS[ex.reason]} (~{ex.estimatedTokens} tokens)</span>
+                                <span className="min-w-0 break-words">{ex.title || ex.sourceType}</span>
+                                <span className="shrink-0 whitespace-nowrap">{EXCLUSION_REASONS[ex.reason]} (~{ex.estimatedTokens} tokens)</span>
                               </div>
                             ))}
                           </div>
@@ -555,7 +606,7 @@ export function ContextPreviewDialog({
                   </TabsContent>
 
                   <TabsContent value="messages" className="flex flex-1 min-h-0 flex-col overflow-hidden mt-2">
-                    <div className="flex justify-end gap-2 pb-2 shrink-0">
+                    <div className="flex flex-wrap justify-end gap-2 pb-2 shrink-0">
                       {onOpenCreativeSettings && (
                         <Button size="sm" variant="outline" className="text-xs h-7 border-[#dacdbe]" onClick={() => { onClose(); onOpenCreativeSettings() }}><Sliders size={12} className="mr-1 text-[#2d6a4f]" />提示词设置</Button>
                       )}
@@ -579,7 +630,7 @@ export function ContextPreviewDialog({
           </div>
         </div>
 
-        <DialogFooter className="flex items-center justify-between border-t border-[#e5ddd3] pt-3 px-6 pb-4 shrink-0 text-[11px] text-[#7d6b59]">
+        <DialogFooter className="sm:justify-between flex-wrap gap-2 shrink-0 border-t border-[#e5ddd3] pt-3 px-6 pb-4 text-[11px] text-[#7d6b59]">
           <span>
             上下文包写入数据库后具备唯一指纹，正文或配置变更将触发过时失效保护
           </span>

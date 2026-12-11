@@ -197,14 +197,14 @@ export function NavRail({
 
   return (
     <aside
-      className={`left-rail ${isExpanded ? 'expanded' : 'collapsed'} flex flex-col h-full bg-[#faf8f5] border-r border-[#e5ddd3] transition-all duration-200 select-none z-20 ${
+      className={`left-rail ${isExpanded ? 'expanded' : 'collapsed'} flex flex-col h-full min-h-0 shrink-0 bg-[#faf8f5] border-r border-[#e5ddd3] transition-all duration-200 select-none z-20 ${
         isExpanded ? 'w-56' : 'w-16'
       }`}
       data-tour="left-rail"
       aria-label="功能导航栏"
     >
       {/* Brand Header */}
-      <div className="nav-rail-header flex items-center justify-between p-3 border-b border-[#e5ddd3]">
+      <div className={`nav-rail-header flex items-center border-b border-[#e5ddd3] shrink-0 ${isExpanded ? 'justify-between p-3' : 'justify-center py-2 px-2'}`}>
         <div className="nav-rail-brand flex items-center gap-2.5 overflow-hidden">
           <div
             className="app-mark w-8 h-8 rounded-xl bg-[#2d6a4f] text-white flex items-center justify-center font-bold text-xs tracking-wider shrink-0 shadow-sm"
@@ -222,7 +222,7 @@ export function NavRail({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="nav-rail-collapse-btn p-1 text-[#7d6b59] hover:text-[#2c2523] hover:bg-[#efe6da] rounded-lg transition-colors"
+            className="nav-rail-collapse-btn p-1 text-[#7d6b59] hover:text-[#2c2523] hover:bg-[#efe6da] rounded-lg transition-colors shrink-0"
             onClick={onToggleExpanded}
             title="收起为紧凑图标栏"
             aria-label="收起导航栏"
@@ -233,7 +233,7 @@ export function NavRail({
       </div>
 
       {/* Nav groups */}
-      <div className="flex-1 overflow-y-auto py-2 px-1.5 space-y-3">
+      <div className={`flex-1 min-h-0 overflow-y-auto px-1.5 ${isExpanded ? 'py-2 space-y-3' : 'py-1 space-y-0.5'}`}>
         {sections.map((section, secIdx) => (
           <div key={section.title} className="rail-group space-y-0.5">
             {isExpanded ? (
@@ -241,7 +241,7 @@ export function NavRail({
                 {section.title}
               </div>
             ) : (
-              secIdx > 0 && <div className="rail-divider my-2 border-t border-[#e5ddd3]/60 mx-1" />
+              secIdx > 0 && <div className="rail-divider my-0.5 border-t border-[#e5ddd3]/60 mx-1" />
             )}
 
             {section.items.map((item) => {
@@ -252,7 +252,9 @@ export function NavRail({
                   key={item.id}
                   variant="ghost"
                   className={`left-rail-btn w-full flex items-center rounded-xl text-xs font-medium transition-colors h-auto ${
-                    isExpanded ? 'gap-2.5 px-3 py-2 text-left' : 'flex-col gap-1 py-2 px-1 items-center justify-center'
+                    isExpanded
+                      ? 'justify-start gap-2.5 px-3 py-2 text-left'
+                      : 'flex-col justify-center items-center gap-0.5 py-1 px-1'
                   } ${
                     active
                       ? 'rail-active bg-[#2d6a4f] text-white shadow-sm'
@@ -262,11 +264,11 @@ export function NavRail({
                   aria-label={item.label}
                   onClick={() => onSelectAction(item.id)}
                 >
-                  <Icon size={isExpanded ? 15 : 17} className={active ? 'text-white' : 'text-[#7d6b59]'} />
+                  <Icon size={15} className={`shrink-0 ${active ? 'text-white' : 'text-[#7d6b59]'}`} />
                   {isExpanded ? (
                     <span className="truncate">{item.label}</span>
                   ) : (
-                    <span className="rail-mini-label text-[10px] tracking-tight leading-none">
+                    <span className="rail-mini-label text-[10px] tracking-tight leading-tight">
                       {item.miniLabel}
                     </span>
                   )}
@@ -278,7 +280,7 @@ export function NavRail({
       </div>
 
       {/* Footer toggle */}
-      <div className="nav-rail-footer p-2 border-t border-[#e5ddd3]">
+      <div className={`nav-rail-footer border-t border-[#e5ddd3] shrink-0 ${isExpanded ? 'p-2' : 'p-1.5'}`}>
         <Button
           variant="ghost"
           className="nav-rail-toggle-btn w-full flex items-center justify-center gap-2 p-1.5 text-xs text-[#7d6b59] hover:text-[#2c2523] hover:bg-[#efe6da] rounded-xl transition-colors h-auto"

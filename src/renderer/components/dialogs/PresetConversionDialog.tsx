@@ -19,7 +19,6 @@ import {
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@appica/ui-react/tabs'
 import { Button } from '@appica/ui-react/button'
 import { Badge } from '@appica/ui-react/badge'
-import { Card } from '@appica/ui-react/card'
 import { ScrollArea } from '@appica/ui-react/scroll-area'
 import { Input } from '@appica/ui-react/input'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@appica/ui-react/select'
@@ -305,6 +304,13 @@ export function PresetConversionDialog({
 
   if (!open) return null
 
+  const connectionItems: Record<string, string> = {
+    ...(inspection?.connection
+      ? { [inspection.connection.id]: `${inspection.connection.name} — ${inspection.connection.model}` }
+      : {}),
+    ...Object.fromEntries(connections.map((c) => [c.id, `${c.name} — ${c.model}`]))
+  }
+
   return (
     <Dialog open onOpenChange={(val) => { if (!val && phase !== 'converting') onClose() }}>
       <DialogContent
@@ -312,11 +318,11 @@ export function PresetConversionDialog({
         closeLabel="关闭"
         className="flex flex-col w-[92vw] max-w-4xl h-[88vh] overflow-hidden bg-[#faf8f5] text-[#2c2523] border border-[#dacdbe] rounded-2xl shadow-2xl"
       >
-        <DialogHeader className="px-5 py-3.5 border-b border-[#e5ddd3] bg-[#f7f2ea]">
-          <DialogTitle className="text-base font-bold text-[#2c2523] flex items-center gap-2">
-            <Sparkles size={16} className="text-[#2d6a4f]" />
+        <DialogHeader className="px-5 py-3.5 pe-12 border-b border-[#e5ddd3] bg-[#f7f2ea]">
+          <DialogTitle className="text-base font-bold text-[#2c2523] flex flex-wrap items-center gap-2 min-w-0">
+            <Sparkles size={16} className="text-[#2d6a4f] shrink-0" />
             <span>预设导入与转换</span>
-            {file && <span className="text-xs font-normal text-[#7d6b59]">（{file.name}）</span>}
+            {file && <span className="text-xs font-normal text-[#7d6b59] break-all">（{file.name}）</span>}
           </DialogTitle>
           <DialogDescription className="text-xs text-[#7d6b59] mt-0.5">
             解析来源条目，由 AI 模型分批分析并转换为小说静态提示词块与插槽，审阅确认后保存。
@@ -338,65 +344,65 @@ export function PresetConversionDialog({
             <div className="flex-1 min-h-0 flex flex-col space-y-4 overflow-y-auto pr-1">
               {/* 原生格式提示 */}
               {inspection.format === 'novel' ? (
-                <Card className="p-4 bg-emerald-50/70 border-emerald-200 rounded-xl space-y-2">
+                <div className="p-4 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2 shrink-0">
                   <div className="flex items-center gap-2 text-emerald-900 font-semibold text-xs">
-                    <CheckCircle2 size={16} className="text-[#2d6a4f]" />
+                    <CheckCircle2 size={16} className="text-[#2d6a4f] shrink-0" />
                     <span>检测为本项目原生预设 (Novel Format)</span>
                   </div>
                   <p className="text-[11px] text-emerald-800 leading-relaxed">
                     该文件结构完全符合规范，无需调用 AI 模型或消耗 Token。导入后将自动生成独立预设 ID 并保留全部块定义。
                   </p>
-                  <div className="flex items-center gap-3 text-[11px] text-emerald-800 pt-1 font-mono">
-                    <span>预设名称：{inspection.name}</span>
+                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-emerald-800 pt-1 font-mono">
+                    <span className="break-words">预设名称：{inspection.name}</span>
                     <span>字符数：{inspection.sourceCharacters.toLocaleString()}</span>
                   </div>
-                </Card>
+                </div>
               ) : (
                 <>
                   {/* 酒馆格式分析卡片 */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    <Card className="p-3 bg-white border-[#dacdbe] rounded-xl flex flex-col justify-between">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 shrink-0">
+                    <div className="p-3 bg-white border border-[#dacdbe] rounded-xl flex flex-col justify-between min-w-0">
                       <span className="text-[11px] text-[#7d6b59]">格式识别</span>
                       <span className="text-xs font-bold text-[#2c2523]">酒馆预设 (Tavern)</span>
                       <span className="text-[10px] text-[#7d6b59] font-mono mt-0.5 truncate">
                         {inspection.items.length} 个来源条目
                       </span>
-                    </Card>
+                    </div>
 
-                    <Card className="p-3 bg-white border-[#dacdbe] rounded-xl flex flex-col justify-between">
+                    <div className="p-3 bg-white border border-[#dacdbe] rounded-xl flex flex-col justify-between min-w-0">
                       <span className="text-[11px] text-[#7d6b59]">字符总数</span>
                       <span className="text-xs font-bold text-[#2c2523]">
                         {inspection.sourceCharacters.toLocaleString()} 字
                       </span>
                       <span className="text-[10px] text-[#7d6b59] mt-0.5">UTF-16 长度</span>
-                    </Card>
+                    </div>
 
-                    <Card className="p-3 bg-white border-[#dacdbe] rounded-xl flex flex-col justify-between">
+                    <div className="p-3 bg-white border border-[#dacdbe] rounded-xl flex flex-col justify-between min-w-0">
                       <span className="text-[11px] text-[#7d6b59]">估算来源 Token</span>
                       <span className="text-xs font-bold text-[#2c2523]">
                         {inspection.estimatedSourceTokens ? `${inspection.estimatedSourceTokens.toLocaleString()} 约` : '待计算'}
                       </span>
                       <span className="text-[10px] text-[#7d6b59] mt-0.5">仅含来源文本</span>
-                    </Card>
+                    </div>
 
-                    <Card className="p-3 bg-white border-[#dacdbe] rounded-xl flex flex-col justify-between">
+                    <div className="p-3 bg-white border border-[#dacdbe] rounded-xl flex flex-col justify-between min-w-0">
                       <span className="text-[11px] text-[#7d6b59]">初始分析批次</span>
                       <span className="text-xs font-bold text-[#2c2523]">
                         {inspection.initialAnalysisBatches ?? 1} 批
                       </span>
                       <span className="text-[10px] text-[#7d6b59] mt-0.5">按模型上下文切分</span>
-                    </Card>
+                    </div>
                   </div>
 
                   {/* 模型连接选择 */}
-                  <Card className="p-3.5 bg-white border-[#dacdbe] rounded-xl space-y-2">
-                    <div className="flex items-center justify-between gap-2">
+                  <div className="p-3.5 bg-white border border-[#dacdbe] rounded-xl space-y-2 shrink-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2c2523]">
                         <Cpu size={14} className="text-[#2d6a4f]" />
                         <span>转换使用的生成模型连接</span>
                       </div>
                       {inspection.connection && (
-                        <span className="text-[10px] font-mono text-[#7d6b59]">
+                        <span className="text-[10px] font-mono text-[#7d6b59] break-words">
                           当前已解析：{inspection.connection.name} ({inspection.connection.model})
                         </span>
                       )}
@@ -404,7 +410,8 @@ export function PresetConversionDialog({
 
                     <div className="flex items-center gap-2">
                       <Select
-                        value={selectedConnectionId}
+                        value={selectedConnectionId || undefined}
+                        items={connectionItems}
                         onValueChange={(val: any) => handleConnectionChange(String(val))}
                       >
                         <SelectTrigger className="w-full text-xs border-[#dacdbe] bg-white">
@@ -426,48 +433,50 @@ export function PresetConversionDialog({
                         <span>未找到可用的文本生成连接，请选择或在连接管理中添加生成模型连接。</span>
                       </div>
                     )}
-                  </Card>
+                  </div>
 
                   {/* 来源条目分类预览 */}
-                  <div className="space-y-1.5 flex-1 min-h-0 flex flex-col">
-                    <span className="text-xs font-semibold text-[#2c2523]">包含的来源条目清单 ({inspection.items.length})：</span>
-                    <ScrollArea className="h-44 sm:h-52 pr-2 border border-[#e5ddd3] rounded-lg bg-white p-2">
-                      <div className="space-y-1.5">
-                        {inspection.items.map((item) => (
-                          <div
-                            key={item.sourceId}
-                            className="flex items-center justify-between gap-2 p-1.5 rounded bg-[#faf8f5] text-[11px]"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <Badge variant="outline" className="text-[9px] px-1 py-0">
-                                {item.kind}
-                              </Badge>
-                              <span className="font-medium text-[#2c2523] truncate">{item.name || '(无名称)'}</span>
-                              <span className="text-[10px] font-mono text-[#7d6b59] truncate">{item.path}</span>
+                  <div className="space-y-1.5 flex-1 min-h-[160px] flex flex-col">
+                    <span className="text-xs font-semibold text-[#2c2523] shrink-0">包含的来源条目清单 ({inspection.items.length})：</span>
+                    <div className="flex-1 min-h-0 border border-[#e5ddd3] rounded-lg bg-white flex flex-col overflow-hidden">
+                      <ScrollArea className="flex-1 min-h-0">
+                        <div className="space-y-1.5 p-2 pr-3 min-w-0">
+                          {inspection.items.map((item) => (
+                            <div
+                              key={item.sourceId}
+                              className="flex flex-wrap items-center justify-between gap-2 p-1.5 rounded bg-[#faf8f5] text-[11px] min-w-0"
+                            >
+                              <div className="flex items-center gap-2 min-w-0 flex-1">
+                                <Badge variant="outline" className="text-[9px] px-1 py-0 shrink-0">
+                                  {item.kind}
+                                </Badge>
+                                <span className="font-medium text-[#2c2523] truncate min-w-0">{item.name || '(无名称)'}</span>
+                                <span className="text-[10px] font-mono text-[#7d6b59] break-all min-w-0">{item.path}</span>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0 text-[10px] text-[#7d6b59]">
+                                <span>{item.characters} 字符</span>
+                                {item.enabled !== null && (
+                                  <span className={item.enabled ? 'text-emerald-700' : 'text-stone-400'}>
+                                    {item.enabled ? '已启用' : '已停用'}
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                            <div className="flex items-center gap-2 shrink-0 text-[10px] text-[#7d6b59]">
-                              <span>{item.characters} 字符</span>
-                              {item.enabled !== null && (
-                                <span className={item.enabled ? 'text-emerald-700' : 'text-stone-400'}>
-                                  {item.enabled ? '已启用' : '已停用'}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </ScrollArea>
+                          ))}
+                        </div>
+                      </ScrollArea>
+                    </div>
                   </div>
                 </>
               )}
 
               {/* 警告信息 */}
               {inspection.warnings.length > 0 && (
-                <div className="space-y-1">
+                <div className="space-y-1 shrink-0">
                   {inspection.warnings.map((w, idx) => (
                     <div key={idx} className="flex items-start gap-1.5 p-2 rounded bg-amber-50 text-amber-800 text-[11px] border border-amber-200">
                       <AlertCircle size={13} className="shrink-0 mt-0.5" />
-                      <span>{w}</span>
+                      <span className="break-words min-w-0">{w}</span>
                     </div>
                   ))}
                 </div>
@@ -487,7 +496,7 @@ export function PresetConversionDialog({
                   <Badge className="bg-[#2d6a4f] text-white text-xs">
                     {STATE_LABELS[taskStatus?.state || 'analyzing']?.label || taskStatus?.state}
                   </Badge>
-                  <span className="text-sm font-bold text-[#2c2523]">{taskStatus?.name || '预设转换'}</span>
+                  <span className="text-sm font-bold text-[#2c2523] break-words">{taskStatus?.name || '预设转换'}</span>
                 </div>
                 <p className="text-xs text-[#7d6b59]">
                   {STATE_LABELS[taskStatus?.state || 'analyzing']?.desc || '正在进行模型结构化转换与校验...'}
@@ -496,7 +505,7 @@ export function PresetConversionDialog({
 
               {/* 批次与进度数据 */}
               {taskStatus && (
-                <Card className="w-full max-w-md p-4 bg-white border-[#dacdbe] rounded-xl space-y-3">
+                <div className="w-full max-w-md p-4 bg-white border border-[#dacdbe] rounded-xl space-y-3">
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-[#7d6b59]">已完成逻辑批次</span>
                     <span className="font-semibold text-[#2c2523]">
@@ -525,7 +534,7 @@ export function PresetConversionDialog({
                       <span className="font-mono text-[#2c2523]">{taskStatus.usage.completionTokens.toLocaleString()}</span>
                     </div>
                   </div>
-                </Card>
+                </div>
               )}
 
               <Button
@@ -542,9 +551,9 @@ export function PresetConversionDialog({
 
           {/* 阶段 4：审阅就绪 */}
           {phase === 'result_review' && conversionResult && (
-            <div className="flex-1 min-h-0 flex flex-col space-y-3">
+            <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
               {/* 预设基础名称与描述 */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 shrink-0">
                 <div className="space-y-1">
                   <label className="text-xs font-semibold text-[#2c2523]">预设名称</label>
                   <Input
@@ -566,19 +575,19 @@ export function PresetConversionDialog({
 
               {/* 警告列表 */}
               {conversionResult.warnings.length > 0 && (
-                <div className="space-y-1">
+                <div className="space-y-1 shrink-0">
                   {conversionResult.warnings.map((w, idx) => (
                     <div key={idx} className="flex items-center gap-1.5 p-2 rounded bg-amber-50 text-amber-800 text-[11px] border border-amber-200">
                       <AlertCircle size={13} className="shrink-0" />
-                      <span>{w}</span>
+                      <span className="break-words min-w-0">{w}</span>
                     </div>
                   ))}
                 </div>
               )}
 
               {/* 审阅 Tabs */}
-              <Tabs value={activeReviewTab} onValueChange={(val: any) => setActiveReviewTab(val)} className="flex-1 min-h-0 flex flex-col">
-                <TabsList className="bg-[#f0eae1] p-1 border border-[#dacdbe] rounded-lg w-fit">
+              <Tabs value={activeReviewTab} onValueChange={(val: any) => setActiveReviewTab(val)} className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                <TabsList className="bg-[#f0eae1] p-1 border border-[#dacdbe] rounded-lg flex-wrap h-auto w-fit max-w-full shrink-0">
                   <TabsTrigger value="blocks" className="text-xs">
                     生成 Block 列表 ({conversionResult.preset.blocks.length})
                   </TabsTrigger>
@@ -588,25 +597,25 @@ export function PresetConversionDialog({
                 </TabsList>
 
                 {/* Tab 1: Block 列表 */}
-                <TabsContent value="blocks" className="flex-1 min-h-0 pt-2 flex flex-col">
-                  <ScrollArea className="flex-1 min-h-0 pr-2">
-                    <div className="space-y-2 pb-2">
+                <TabsContent value="blocks" className="flex-1 min-h-0 pt-2 flex flex-col overflow-hidden">
+                  <ScrollArea className="flex-1 min-h-0">
+                    <div className="space-y-2 pb-2 pr-2 min-w-0">
                       {conversionResult.preset.blocks.map((block) => {
                         const isExpanded = Boolean(expandedContent[block.id])
                         return (
-                          <Card key={block.id} className="p-3 rounded-lg border-[#dacdbe] bg-white space-y-1.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <label className="flex items-center gap-2 cursor-pointer min-w-0">
+                          <div key={block.id} className="p-3 rounded-lg border border-[#dacdbe] bg-white space-y-1.5 min-w-0">
+                            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                              <label className="flex items-center gap-2 cursor-pointer min-w-0 flex-1">
                                 <input
                                   type="checkbox"
                                   checked={selectedBlocks[block.id] ?? block.enabled}
                                   onChange={(e) => setSelectedBlocks((prev) => ({ ...prev, [block.id]: e.target.checked }))}
-                                  className="h-4 w-4 accent-[#2d6a4f]"
+                                  className="h-4 w-4 accent-[#2d6a4f] shrink-0"
                                 />
-                                <span className="text-xs font-semibold text-[#2c2523] truncate">{block.name}</span>
+                                <span className="text-xs font-semibold text-[#2c2523] break-words min-w-0">{block.name}</span>
                               </label>
 
-                              <div className="flex items-center gap-1.5 shrink-0">
+                              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                                 <Badge variant="outline" className="text-[10px]">
                                   {block.role}
                                 </Badge>
@@ -635,11 +644,11 @@ export function PresetConversionDialog({
                             </div>
 
                             {isExpanded && (
-                              <div className="text-[11px] font-mono text-[#54473b] bg-[#faf8f5] p-2.5 rounded border border-[#e5ddd3] max-h-40 overflow-y-auto whitespace-pre-wrap">
+                              <div className="text-[11px] font-mono text-[#54473b] bg-[#faf8f5] p-2.5 rounded border border-[#e5ddd3] max-h-40 overflow-y-auto whitespace-pre-wrap break-all min-w-0">
                                 {block.content || <span className="text-stone-400 italic">（动态插槽或无固定静态内容）</span>}
                               </div>
                             )}
-                          </Card>
+                          </div>
                         )
                       })}
                     </div>
@@ -647,7 +656,7 @@ export function PresetConversionDialog({
                 </TabsContent>
 
                 {/* Tab 2: 兼容报告 */}
-                <TabsContent value="report" className="flex-1 min-h-0 pt-2 flex flex-col">
+                <TabsContent value="report" className="flex-1 min-h-0 pt-2 flex flex-col overflow-hidden">
                   {conversionResult.preset.conversionReport ? (
                     <PresetConversionReportView
                       report={conversionResult.preset.conversionReport}
@@ -671,7 +680,7 @@ export function PresetConversionDialog({
               </div>
               <div className="text-center space-y-1">
                 <h3 className="text-sm font-bold text-[#2c2523]">预设检查或转换发生错误</h3>
-                <p className="text-xs text-red-600 max-w-md mx-auto leading-relaxed">{errorMessage}</p>
+                <p className="text-xs text-red-600 max-w-md mx-auto leading-relaxed break-words">{errorMessage}</p>
               </div>
               <div className="flex items-center gap-2 pt-2">
                 <Button
@@ -709,14 +718,14 @@ export function PresetConversionDialog({
         </div>
 
         {/* 底部操作条 */}
-        <DialogFooter className="px-5 py-3 border-t border-[#e5ddd3] bg-[#f7f2ea] flex items-center justify-between">
-          <div className="text-[11px] text-[#7d6b59]">
+        <DialogFooter className="px-5 py-3 border-t border-[#e5ddd3] bg-[#f7f2ea] sm:justify-between flex-wrap gap-2 shrink-0">
+          <div className="text-[11px] text-[#7d6b59] min-w-0">
             {phase === 'inspect_ready' && '确认所选模型连接与条目后即可启动分批转换'}
             {phase === 'converting' && '模型正在后台进行结构化转换，您可以随时取消'}
             {phase === 'result_review' && '审阅 Block 与兼容处置结论后，选择保存方式'}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <Button
               variant="ghost"
               size="sm"

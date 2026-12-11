@@ -1,10 +1,18 @@
-import React from 'react'
-import { Sparkles, Wand2, Scissors, Quote, Check, X } from 'lucide-react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Sparkles, Wand2, Scissors, X } from 'lucide-react'
 import { Button } from '@appica/ui-react/button'
 import type { SelectionInfo } from '../../types/editor'
 
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect
+
+// Clears TopBar (44px) + EditorHeader (~52px) + 8px gap when no container rect is available.
+const FALLBACK_TOP_CLEARANCE = 104
+const VIEWPORT_PADDING = 10
+const MENU_GAP = 8
+
 export interface EditorFloatingMenuProps {
   selection: SelectionInfo | null
+  containerRef?: React.RefObject<HTMLElement | null>
   onPolish?: (selectedText: string) => void
   onExpand?: (selectedText: string) => void
   onSummarize?: (selectedText: string) => void
@@ -14,26 +22,70 @@ export interface EditorFloatingMenuProps {
 
 export function EditorFloatingMenu({
   selection,
+  containerRef,
   onPolish,
   onExpand,
   onSummarize,
   onWrapQuotes,
   onClose
 }: EditorFloatingMenuProps) {
+  const menuRef = useRef<HTMLDivElement>(null)
+  const [menuSize, setMenuSize] = useState({ width: 280, height: 40 })
+
+  useIsomorphicLayoutEffect(() => {
+    const el = menuRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    if (rect.width > 0 && rect.height > 0) {
+      setMenuSize((prev) =>
+        Math.abs(prev.width - rect.width) > 0.5 || Math.abs(prev.height - rect.height) > 0.5
+          ? { width: rect.width, height: rect.height }
+          : prev
+      )
+    }
+  }, [
+    selection?.text,
+    Boolean(onPolish),
+    Boolean(onExpand),
+    Boolean(onSummarize),
+    Boolean(onWrapQuotes),
+    Boolean(onClose)
+  ])
+
   if (!selection || !selection.text.trim() || !selection.rect) {
     return null
   }
 
-  // Calculate coordinates anchored to cursor selection
-  const top = selection.rect.top < 56
-    ? Math.min(window.innerHeight - 50, selection.rect.bottom + 8)
-    : Math.max(10, selection.rect.top - 46)
-  const left = Math.max(10, Math.min(window.innerWidth - 320, selection.rect.left))
+  const viewportWidth = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1024
+  const viewportHeight = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 768
+  const containerRect = containerRef?.current?.getBoundingClientRect()
+  const hasContainerBounds = Boolean(containerRect && containerRect.width > 0 && containerRect.height > 0)
+
+  const minTop = hasContainerBounds ? containerRect!.top + MENU_GAP : FALLBACK_TOP_CLEARANCE
+  const maxBottom = hasContainerBounds
+    ? Math.min(viewportHeight - VIEWPORT_PADDING, containerRect!.bottom - MENU_GAP)
+    : viewportHeight - VIEWPORT_PADDING
+  const minLeft = hasContainerBounds ? Math.max(VIEWPORT_PADDING, containerRect!.left + MENU_GAP) : VIEWPORT_PADDING
+  const maxRight = hasContainerBounds
+    ? Math.min(viewportWidth - VIEWPORT_PADDING, containerRect!.right - MENU_GAP)
+    : viewportWidth - VIEWPORT_PADDING
+
+  const aboveTop = selection.rect.top - menuSize.height - MENU_GAP
+  const maxAllowedTop = Math.max(minTop, maxBottom - menuSize.height)
+  const top =
+    aboveTop >= minTop
+      ? Math.min(maxAllowedTop, aboveTop)
+      : Math.min(maxAllowedTop, Math.max(minTop, selection.rect.bottom + MENU_GAP))
+
+  const maxAllowedLeft = Math.max(minLeft, maxRight - menuSize.width)
+  const left = Math.max(minLeft, Math.min(maxAllowedLeft, selection.rect.left))
 
   return (
     <div
+      ref={menuRef}
+      onMouseDown={(e) => e.preventDefault()}
       style={{ top: `${top}px`, left: `${left}px` }}
-      className="fixed z-50 flex items-center gap-1 p-1 bg-[#faf8f5]/95 backdrop-blur-md border border-[#e5ddd3] shadow-lg rounded-xl select-none animate-in fade-in zoom-in-95 duration-150"
+      className="fixed z-50 flex flex-wrap max-w-[calc(100vw-20px)] items-center gap-1 p-1 bg-[#faf8f5]/95 backdrop-blur-md border border-[#e5ddd3] shadow-lg rounded-xl select-none animate-in fade-in zoom-in-95 duration-150"
     >
       {onPolish && (
         <Button

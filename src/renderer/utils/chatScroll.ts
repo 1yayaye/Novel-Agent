@@ -18,7 +18,7 @@ export interface ScrollDecision {
 
 export function decideScrollBehavior(action: ScrollActionType, isNearBottomState: boolean): ScrollDecision {
   if (action === 'user_send') {
-    return { shouldScroll: true, behavior: 'smooth', force: true }
+    return { shouldScroll: true, behavior: 'auto', force: true }
   }
   if (action === 'session_switch') {
     return { shouldScroll: true, behavior: 'auto', force: true }

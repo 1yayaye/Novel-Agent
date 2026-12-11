@@ -448,25 +448,36 @@ export function OutlineEditorDialog({
     }
   }
 
+  const chapterSelectItems: Record<string, string> = Object.fromEntries(
+    chapters.map((chap, idx) => {
+      const chapterNumber = getChapterNumber(chapters, idx)
+      return [chap.id, `${chapterNumber === undefined ? '' : `${chapterNumber}. `}${chap.title}`]
+    })
+  )
+  const volumeSelectItems: Record<string, string> = {
+    none: '（不分配分卷）',
+    ...Object.fromEntries(volumes.map((v) => [v.id, v.title]))
+  }
+
   return (
     <>
       <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
         <DialogContent
           frame={false}
-          className="synopsis-dialog flex flex-col max-w-[980px] h-[88vh]"
+          className="synopsis-dialog flex flex-col w-[min(92vw,980px)] max-w-[980px] h-[88vh] max-h-[90vh] [&>[data-slot=dialog-content]]:pt-0 [&>[data-slot=dialog-content]]:pb-0"
           aria-label="小说项目大纲"
           closeButton={false}
         >
-        <header className="dialog-header px-6 pt-5 pb-2">
-          <div>
+        <header className="dialog-header flex-wrap gap-3 px-6 pt-5 pb-2 shrink-0">
+          <div className="min-w-0 flex-1">
             <h2>项目大纲管理</h2>
-            <p>维护全书、分卷与章节 Markdown 大纲，为创作阶段提供结构化依据与版本门禁</p>
+            <p className="break-words">维护全书、分卷与章节 Markdown 大纲，为创作阶段提供结构化依据与版本门禁</p>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div className="tab-group" style={{ display: 'flex', gap: 6, background: '#f3f4f6', padding: 3, borderRadius: 6 }}>
-              <Button
-                variant="ghost"
-                className={`tab-btn ${activeTab === 'book' ? 'active' : ''}`}
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, maxWidth: '100%' }}>
+            <div className="tab-group" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, background: '#f3f4f6', padding: 3, borderRadius: 6, maxWidth: '100%' }}>
+              <button
+                type="button"
+                className={`tab-btn cursor-pointer inline-flex items-center ${activeTab === 'book' ? 'active' : ''}`}
                 style={{
                   border: 0,
                   padding: '6px 14px',
@@ -481,10 +492,10 @@ export function OutlineEditorDialog({
               >
                 <Compass size={14} style={{ display: 'inline', marginRight: 5, verticalAlign: -2 }} />
                 全书大纲
-              </Button>
-              <Button
-                variant="ghost"
-                className={`tab-btn ${activeTab === 'volume' ? 'active' : ''}`}
+              </button>
+              <button
+                type="button"
+                className={`tab-btn cursor-pointer inline-flex items-center ${activeTab === 'volume' ? 'active' : ''}`}
                 style={{
                   border: 0,
                   padding: '6px 14px',
@@ -499,10 +510,10 @@ export function OutlineEditorDialog({
               >
                 <Layers size={14} style={{ display: 'inline', marginRight: 5, verticalAlign: -2 }} />
                 分卷大纲 ({volumes.length})
-              </Button>
-              <Button
-                variant="ghost"
-                className={`tab-btn ${activeTab === 'chapter' ? 'active' : ''}`}
+              </button>
+              <button
+                type="button"
+                className={`tab-btn cursor-pointer inline-flex items-center ${activeTab === 'chapter' ? 'active' : ''}`}
                 style={{
                   border: 0,
                   padding: '6px 14px',
@@ -517,10 +528,10 @@ export function OutlineEditorDialog({
               >
                 <FileText size={14} style={{ display: 'inline', marginRight: 5, verticalAlign: -2 }} />
                 章大纲
-              </Button>
-              <Button
-                variant="ghost"
-                className={`tab-btn ${activeTab === 'synopsis' ? 'active' : ''}`}
+              </button>
+              <button
+                type="button"
+                className={`tab-btn cursor-pointer inline-flex items-center ${activeTab === 'synopsis' ? 'active' : ''}`}
                 style={{
                   border: 0,
                   padding: '6px 14px',
@@ -535,7 +546,7 @@ export function OutlineEditorDialog({
               >
                 <ScrollText size={14} style={{ display: 'inline', marginRight: 5, verticalAlign: -2 }} />
                 故事脉络与章节摘要 ({summaries.length})
-              </Button>
+              </button>
             </div>
             <IconButton label="关闭" onClick={onClose}><X size={18} /></IconButton>
           </div>
@@ -543,17 +554,17 @@ export function OutlineEditorDialog({
 
         {error && (
           <div className="dialog-error mx-6" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <p className="inline-error">{error}</p>
-            <Button variant="ghost" className="text-button" onClick={() => setError('')} style={{ fontSize: 11 }}>清除</Button>
+            <p className="inline-error break-words min-w-0">{error}</p>
+            <Button variant="ghost" className="text-button shrink-0" onClick={() => setError('')} style={{ fontSize: 11 }}>清除</Button>
           </div>
         )}
 
-        <div className="synopsis-body" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', padding: 18, overflow: 'hidden' }}>
+        <div className="synopsis-body" style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', padding: 18, overflow: 'hidden' }}>
           {/* TAB 1: 全书大纲 */}
           {activeTab === 'book' && (
-            <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
                   <h3 style={{ margin: 0, fontSize: 15 }}>全书宏观大纲</h3>
                   {bookOutline && (
                     <>
@@ -563,7 +574,7 @@ export function OutlineEditorDialog({
                     </>
                   )}
                 </div>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                   <Button variant="outline" className="text-button" disabled={isReadOnly || saving} onClick={() => void handleGenerateBookDraft()}>
                     <Sparkles size={14} />从分析汇总草稿
                   </Button>
@@ -650,16 +661,16 @@ export function OutlineEditorDialog({
 
           {/* TAB 2: 分卷大纲 */}
           {activeTab === 'volume' && (
-            <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: '260px 1fr', gap: 16 }}>
-              <div style={{ borderRight: '1px solid #e5e7eb', paddingRight: 14, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'grid', gridTemplateColumns: 'minmax(200px, 260px) minmax(0, 1fr)', gridTemplateRows: 'minmax(0, 1fr)', gap: 16 }}>
+              <div style={{ borderRight: '1px solid #e5e7eb', paddingRight: 14, display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 12 }}>
                   <h4 style={{ margin: 0, fontSize: 13, color: '#4b5563' }}>分卷列表</h4>
-                  <Button variant="ghost" className="text-button" style={{ padding: '4px 8px', fontSize: 12 }} disabled={isReadOnly} onClick={handleStartCreateVolume}>
+                  <Button variant="ghost" size="sm" className="text-button h-7 shrink-0" style={{ padding: '4px 8px', fontSize: 12 }} disabled={isReadOnly} onClick={handleStartCreateVolume}>
                     <Plus size={14} />新建分卷
                   </Button>
                 </div>
 
-                <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {volumes.length === 0 ? (
                     <p className="empty-hint" style={{ marginTop: 20 }}>暂无分卷大纲</p>
                   ) : (
@@ -687,7 +698,7 @@ export function OutlineEditorDialog({
                             v{v.version} · {v.state === 'confirmed' ? '已确认' : '草稿'}
                           </div>
                         </div>
-                        <div style={{ display: 'flex', gap: 2 }} onClick={(e) => e.stopPropagation()}>
+                        <div style={{ display: 'flex', gap: 2, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
                           <IconButton label="上移" disabled={isReadOnly || idx === 0} onClick={() => void handleMoveVolume(idx, 'up')}>
                             <ArrowUp size={12} />
                           </IconButton>
@@ -701,16 +712,16 @@ export function OutlineEditorDialog({
                 </div>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, gap: 12 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, gap: 12 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                   <Input
                     value={volumeTitle}
                     disabled={isReadOnly}
                     placeholder="输入分卷名称（例如：第一卷 凡人问道）"
                     onChange={(e) => setVolumeTitle(e.target.value)}
-                    style={{ flex: 1, marginRight: 12, padding: '8px 12px', border: '1px solid #e5e7eb', borderRadius: 4, fontSize: 14, fontWeight: 600 }}
+                    style={{ flex: 1, minWidth: 180, padding: '8px 12px', border: '1px solid #e5e7eb', borderRadius: 4, fontSize: 14, fontWeight: 600 }}
                   />
-                  <div style={{ display: 'flex', gap: 8 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, flexShrink: 0 }}>
                     {!isCreatingVolume && selectedVolumeId && (
                       <IconButton label="删除分卷" disabled={isReadOnly || saving} onClick={() => void handleDeleteVolume()}>
                         <Trash2 size={16} />
@@ -746,16 +757,17 @@ export function OutlineEditorDialog({
 
           {/* TAB 3: 章大纲 */}
           {activeTab === 'chapter' && (
-            <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: '260px 1fr', gap: 16 }}>
-              <div style={{ borderRight: '1px solid #e5e7eb', paddingRight: 14, display: 'flex', flexDirection: 'column', minHeight: 0, gap: 12 }}>
+            <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'grid', gridTemplateColumns: 'minmax(200px, 260px) minmax(0, 1fr)', gridTemplateRows: 'minmax(0, 1fr)', gap: 16 }}>
+              <div style={{ borderRight: '1px solid #e5e7eb', paddingRight: 14, display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, gap: 12 }}>
                 <div>
                   <label style={{ display: 'block', fontSize: 12, color: '#4b5563', marginBottom: 4, fontWeight: 600 }}>选择章节</label>
                   <Select
-                    value={selectedChapterId}
+                    value={selectedChapterId || undefined}
+                    items={chapterSelectItems}
                     onValueChange={(val) => { if (val) setSelectedChapterId(String(val)) }}
                   >
                     <SelectTrigger style={{ width: '100%', padding: '7px 10px', border: '1px solid #e5e7eb', borderRadius: 4, background: '#fff', fontSize: 13 }}>
-                      <SelectValue />
+                      <SelectValue placeholder="选择章节" />
                     </SelectTrigger>
                     <SelectContent>
                       {chapters.map((chap, idx) => {
@@ -770,11 +782,12 @@ export function OutlineEditorDialog({
                   </Select>
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 4 }}>
                   <h4 style={{ margin: 0, fontSize: 12, color: '#4b5563' }}>大纲版本历史 ({chapterOutlines.length})</h4>
                   <Button
                     variant="ghost"
-                    className="text-button"
+                    size="sm"
+                    className="text-button h-7 shrink-0"
                     style={{ padding: '2px 6px', fontSize: 11 }}
                     disabled={isReadOnly}
                     onClick={() => {
@@ -788,7 +801,7 @@ export function OutlineEditorDialog({
                   </Button>
                 </div>
 
-                <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {chapterOutlines.length === 0 ? (
                     <p className="empty-hint">该章节尚无大纲记录</p>
                   ) : (
@@ -805,7 +818,7 @@ export function OutlineEditorDialog({
                           cursor: 'pointer'
                         }}
                       >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                           <span style={{ fontSize: 12, fontWeight: 600, color: '#1f2937' }}>
                             版本 v{co.version}
                           </span>
@@ -820,17 +833,18 @@ export function OutlineEditorDialog({
                 </div>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, gap: 12 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span style={{ fontSize: 13, fontWeight: 600 }}>所属分卷:</span>
+              <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, gap: 12 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                    <span style={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}>所属分卷:</span>
                     <Select
                       value={chapterOutlineVolumeId || 'none'}
+                      items={volumeSelectItems}
                       disabled={isReadOnly}
                       onValueChange={(val) => setChapterOutlineVolumeId(!val || String(val) === 'none' ? null : String(val))}
                     >
                       <SelectTrigger style={{ padding: '4px 8px', border: '1px solid #e5e7eb', borderRadius: 4, background: '#fff', fontSize: 12 }}>
-                        <SelectValue />
+                        <SelectValue placeholder="（不分配分卷）" />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="none">（不分配分卷）</SelectItem>
@@ -842,7 +856,7 @@ export function OutlineEditorDialog({
                     {renderStateBadge(chapterOutlineState)}
                   </div>
 
-                  <div style={{ display: 'flex', gap: 8 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, flexShrink: 0 }}>
                     {selectedOutlineId && (
                       <IconButton label="删除大纲" disabled={isReadOnly || saving} onClick={() => void handleDeleteChapterOutline()}>
                         <Trash2 size={16} />
@@ -900,14 +914,14 @@ export function OutlineEditorDialog({
 
           {/* TAB 4: 故事脉络与各章摘要 */}
           {activeTab === 'synopsis' && (
-            <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <div className="global-synopsis-card" style={{ margin: 0 }}>
+            <div style={{ flex: 1, minHeight: 0, minWidth: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div className="global-synopsis-card min-w-0" style={{ margin: 0 }}>
                 <div className="global-synopsis-header">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <Compass size={18} style={{ color: '#2d5a27' }} />
                     <h3 style={{ margin: 0 }}>全书宏观故事脉络</h3>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
                     {synopsis && (
                       <>
                         <span className={`badge-tag ${synopsis.state === 'current' ? 'confirmed' : 'unconfirmed'}`}>
@@ -963,15 +977,15 @@ export function OutlineEditorDialog({
                     )}
                   </div>
                 ) : (
-                  <div className="synopsis-text-content" style={{ whiteSpace: 'pre-wrap', lineHeight: 1.8 }}>
+                  <div className="synopsis-text-content break-words min-w-0" style={{ whiteSpace: 'pre-wrap', lineHeight: 1.8 }}>
                     {synopsis.summary}
                   </div>
                 )}
               </div>
 
-              <div className="chapter-summaries-section">
+              <div className="chapter-summaries-section min-w-0">
                 <h3 style={{ fontSize: 14, margin: '0 0 12px', color: '#374151' }}>各章节摘要明细 ({summaries.length})</h3>
-                <div className="chapter-summaries-grid">
+                <div className="chapter-summaries-grid min-w-0">
                   {summaries.length === 0 ? (
                     <div style={{ padding: '24px 0', textAlign: 'center', gridColumn: '1 / -1' }}>
                       <p className="empty-hint" style={{ marginBottom: 12 }}>
@@ -995,14 +1009,14 @@ export function OutlineEditorDialog({
                     </div>
                   ) : (
                     summaries.map((sum) => (
-                      <div key={sum.id} className="chapter-summary-card">
-                        <div className="chapter-summary-header">
-                          <strong>{sum.chapterTitle ?? '章节'}</strong>
-                          <span className={`badge-tag ${sum.state === 'current' ? 'confirmed' : 'unconfirmed'}`}>
+                      <div key={sum.id} className="chapter-summary-card min-w-0">
+                        <div className="chapter-summary-header min-w-0">
+                          <strong className="min-w-0 flex-1 break-words">{sum.chapterTitle ?? '章节'}</strong>
+                          <span className={`badge-tag shrink-0 ${sum.state === 'current' ? 'confirmed' : 'unconfirmed'}`}>
                             {sum.state === 'current' ? `v${sum.chapterVersion}` : '已过时'}
                           </span>
                         </div>
-                        <p className="chapter-summary-text">{sum.summary}</p>
+                        <p className="chapter-summary-text break-words min-w-0">{sum.summary}</p>
                         <span className="chapter-summary-time">{formatDate(sum.createdAt)}</span>
                       </div>
                     ))

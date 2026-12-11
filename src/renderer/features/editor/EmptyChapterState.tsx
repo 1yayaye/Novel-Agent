@@ -16,8 +16,12 @@ export function EmptyChapterState({
   description = '当前作品暂无章节。千里之行始于足下，创建第一章开启您的鸿篇巨制。'
 }: EmptyChapterStateProps) {
   return (
-    <div className="empty-chapter-container flex-1 h-full flex items-center justify-center p-8 select-none" role="region" aria-label="空章节引导">
-      <div className="empty-chapter-card max-w-md w-full bg-white border border-[#e5ddd3] rounded-2xl p-8 text-center shadow-sm space-y-4">
+    <div
+      className="empty-chapter-container flex-1 min-h-0 overflow-y-auto flex flex-col items-center p-8 pb-24 select-none"
+      role="region"
+      aria-label="空章节引导"
+    >
+      <div className="empty-chapter-card my-auto shrink-0 max-w-md w-full bg-white border border-[#e5ddd3] rounded-2xl p-8 text-center shadow-sm space-y-4">
         <div className="empty-chapter-icon-wrapper w-16 h-16 rounded-full bg-[#efe6da] text-[#2d6a4f] flex items-center justify-center mx-auto shadow-inner">
           <BookOpen size={36} strokeWidth={1.5} className="empty-chapter-icon" />
         </div>

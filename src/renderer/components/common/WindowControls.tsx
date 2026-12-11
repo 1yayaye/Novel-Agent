@@ -1,10 +1,20 @@
 import { useEffect, useState } from 'react'
 import { Minus, Square, X } from 'lucide-react'
 
+export function isWinUiHost(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean((window as { chrome?: { webview?: unknown } }).chrome?.webview)
+  )
+}
+
 export function WindowControls() {
   const [isMaximized, setIsMaximized] = useState(false)
+  const nativeHost = isWinUiHost()
 
   useEffect(() => {
+    if (nativeHost) return
+
     let isMounted = true
     if (window.novelAgent?.window?.isMaximized) {
       window.novelAgent.window
@@ -23,7 +33,9 @@ export function WindowControls() {
       isMounted = false
       unsub?.()
     }
-  }, [])
+  }, [nativeHost])
+
+  if (nativeHost) return null
 
   const handleMinimize = () => {
     window.novelAgent?.window?.minimize?.().catch(() => {})

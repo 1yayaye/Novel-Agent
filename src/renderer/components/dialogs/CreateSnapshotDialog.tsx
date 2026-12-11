@@ -24,23 +24,25 @@ export function CreateSnapshotDialog({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onCancel() }}>
-      <DialogContent frame={false} className="max-w-sm" closeLabel="关闭">
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      <DialogContent frame={false} className="flex flex-col max-h-[85vh] max-w-sm" closeLabel="关闭">
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 gap-4">
           <DialogHeader className="pb-1">
             <DialogTitle>创建章节快照</DialogTitle>
           </DialogHeader>
-          <Field className="flex flex-col gap-1.5 text-xs text-[#7d6b59] px-6">
-            <FieldLabel>快照名称</FieldLabel>
-            <Input
-              autoFocus
-              className="rounded-lg border border-[#dacdbe] bg-white px-3 py-2 text-sm text-[#2c2523] outline-none focus:border-[#2d6a4f] focus:ring-2 focus:ring-[#2d6a4f]/20"
-              placeholder="例如：大纲调整前、修改第2版"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </Field>
-          {error && <p className="inline-error text-xs text-red-600 px-6">{error}</p>}
-          <DialogFooter className="pt-2">
+          <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3">
+            <Field className="flex flex-col gap-1.5 text-xs text-[#7d6b59] px-6">
+              <FieldLabel>快照名称</FieldLabel>
+              <Input
+                autoFocus
+                className="rounded-lg border border-[#dacdbe] bg-white px-3 py-2 text-sm text-[#2c2523] outline-none focus:border-[#2d6a4f] focus:ring-2 focus:ring-[#2d6a4f]/20"
+                placeholder="例如：大纲调整前、修改第2版"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </Field>
+            {error && <p className="inline-error text-xs text-red-600 px-6">{error}</p>}
+          </div>
+          <DialogFooter className="pt-2 shrink-0">
             <Button type="button" variant="ghost" onClick={onCancel}>
               取消
             </Button>

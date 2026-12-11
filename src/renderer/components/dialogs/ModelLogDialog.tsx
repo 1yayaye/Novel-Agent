@@ -136,12 +136,12 @@ export function ModelLogDialog({ onClose }: ModelLogDialogProps) {
     }
   }, [])
 
-  // 自动滚动：仅当开关开启时把视口拽到底部，不做滚动位置侦测。
+  // 自动滚动：仅当开关开启时把视口拽到底部，切流或任一流追加条目都会触发。
   useEffect(() => {
     if (autoScroll && viewportRef.current) {
       viewportRef.current.scrollTop = viewportRef.current.scrollHeight
     }
-  }, [entries, autoScroll])
+  }, [entries, shimEntries, stream, autoScroll])
 
   const handleClear = async () => {
     await window.novelAgent.diagnostics.clearModelLogs()
@@ -173,14 +173,14 @@ export function ModelLogDialog({ onClose }: ModelLogDialogProps) {
       <DialogContent
         frame={false}
         closeLabel="关闭"
-        className="flex flex-col w-[92vw] max-w-5xl h-[88vh] overflow-hidden bg-[#faf8f5] text-[#2c2523] border border-[#dacdbe] rounded-2xl shadow-2xl"
+        className="flex flex-col w-[92vw] max-w-5xl h-[88vh] overflow-hidden bg-[#faf8f5] text-[#2c2523] border border-[#dacdbe] rounded-2xl shadow-2xl [&>[data-slot=dialog-content]]:pb-0"
       >
-        <DialogHeader className="px-5 py-3.5 border-b border-[#e5ddd3] bg-[#f7f2ea]">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-3">
+        <DialogHeader className="px-5 py-3.5 pe-12 border-b border-[#e5ddd3] bg-[#f7f2ea]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-3">
                 <DialogTitle className="text-base font-bold text-[#2c2523] flex items-center gap-2">
-                  <Terminal size={16} className="text-[#2d6a4f]" />
+                  <Terminal size={16} className="text-[#2d6a4f] shrink-0" />
                   <span>诊断日志</span>
                 </DialogTitle>
                 <div className="flex items-center rounded-lg border border-[#dacdbe] bg-white p-0.5 text-xs">
@@ -210,7 +210,7 @@ export function ModelLogDialog({ onClose }: ModelLogDialogProps) {
                   : '酒馆运行时兼容层的运行事件：未实现 API、远程脚本拉取失败、改写超时等；拉取失败可在此重试。'}
               </DialogDescription>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               {stream === 'model' ? (
                 <>
                   <label className="flex items-center gap-1.5 text-xs text-[#54473b] cursor-pointer select-none">

@@ -7,7 +7,7 @@ export function StreamingText({ text }: { text: string }) {
   const tokens = text.split(/(\s+)/)
 
   return (
-    <span className="inline text-inherit leading-relaxed">
+    <span className="inline whitespace-pre-wrap break-words text-inherit leading-relaxed">
       {tokens.map((token, i) => (
         <span key={i} className={token.trim() ? 'streaming-text-word' : 'inline'}>
           {token}

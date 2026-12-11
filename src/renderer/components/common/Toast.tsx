@@ -48,13 +48,13 @@ function ToastBridge({ children }: { children: React.ReactNode }) {
 
   const showToast = useCallback(
     (message: string, type: ToastType = 'info', duration = 3500) => {
-      let icon: React.ReactNode = <Info size={16} />
-      if (type === 'success') icon = <CheckCircle2 size={16} />
-      else if (type === 'error') icon = <AlertCircle size={16} />
-      else if (type === 'warning') icon = <AlertTriangle size={16} />
+      let icon: React.ReactNode = <Info size={16} className="text-[#54473b]" />
+      if (type === 'success') icon = <CheckCircle2 size={16} className="text-[#2d6a4f]" />
+      else if (type === 'error') icon = <AlertCircle size={16} className="text-[#c85a32]" />
+      else if (type === 'warning') icon = <AlertTriangle size={16} className="text-[#d97706]" />
 
       toastManager.add({
-        title: message,
+        title: <span className="min-w-0 flex-1 break-all">{message}</span>,
         type,
         timeout: duration ?? 3500,
         priority: type === 'error' ? 'high' : 'low',
@@ -72,7 +72,7 @@ function ToastBridge({ children }: { children: React.ReactNode }) {
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <AppicaToastProvider>
-      <Toaster position="bottom-right" />
+      <Toaster position="top-right" className="top-14" />
       <ToastBridge>{children}</ToastBridge>
     </AppicaToastProvider>
   )

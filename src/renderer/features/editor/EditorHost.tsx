@@ -1,16 +1,91 @@
 import React, { useRef, useEffect, useCallback, useState } from 'react'
-import { EditorState, Prec } from '@codemirror/state'
+import { Compartment, EditorState, Prec } from '@codemirror/state'
 import { EditorView, keymap, highlightActiveLine, dropCursor } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, redo, undo } from '@codemirror/commands'
 import { openSearchPanel, searchKeymap } from '@codemirror/search'
 import type { Chapter } from '../../../shared/project'
 import type { SaveState, EditorHandle, EditorPreferences, SelectionInfo } from '../../types/editor'
 import { count } from '../../../shared/text-counter'
-import { formatNovelParagraphs, cleanRedundantBlankLines } from './novel-typesetting'
+import { formatNovelParagraphs } from './novel-typesetting'
 import { EditorHeader } from './EditorHeader'
 import { EditorStatusBar } from './EditorStatusBar'
 import { EditorFloatingMenu } from './EditorFloatingMenu'
 import { useEditorStore } from '../../stores/useEditorStore'
+
+const CONTENT_MAX_WIDTH: Record<EditorPreferences['contentWidth'], string> = {
+  normal: '42rem',
+  wide: '56rem',
+  full: '72rem'
+}
+
+function buildAppearanceExtension(prefs: EditorPreferences) {
+  const classes = [
+    `font-${prefs.fontFamily}`,
+    prefs.indentParagraphs ? 'indent-paragraphs' : ''
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+  return [
+    EditorView.editorAttributes.of({ class: classes }),
+    EditorView.theme({
+      '&': { width: '100%', height: '100%' },
+      '.cm-scroller': { paddingInline: '2rem' },
+      '.cm-content': {
+        width: '100%',
+        maxWidth: CONTENT_MAX_WIDTH[prefs.contentWidth] ?? '42rem',
+        marginLeft: 'auto',
+        marginRight: 'auto'
+      }
+    })
+  ]
+}
+
+function computeSelectionRect(view: EditorView, from: number, to: number): SelectionInfo['rect'] {
+  try {
+    const fromCoords = view.coordsAtPos(from)
+    const toCoords = view.coordsAtPos(to)
+    if (!fromCoords) return null
+
+    const rawTop = toCoords ? Math.min(fromCoords.top, toCoords.top) : fromCoords.top
+    const rawBottom = toCoords ? Math.max(fromCoords.bottom, toCoords.bottom) : fromCoords.bottom
+    const rawLeft = fromCoords.left
+    const rawRight = toCoords ? toCoords.right : fromCoords.right
+
+    const scrollerRect = view.scrollDOM.getBoundingClientRect()
+    if (scrollerRect.height > 0) {
+      if (rawBottom <= scrollerRect.top || rawTop >= scrollerRect.bottom) {
+        return null
+      }
+      return {
+        top: Math.max(rawTop, scrollerRect.top),
+        left: rawLeft,
+        right: rawRight,
+        bottom: Math.min(rawBottom, scrollerRect.bottom)
+      }
+    }
+
+    return {
+      top: rawTop,
+      left: rawLeft,
+      right: rawRight,
+      bottom: rawBottom
+    }
+  } catch {
+    return null
+  }
+}
+
+function rectsEqual(a: SelectionInfo['rect'], b: SelectionInfo['rect']): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return (
+    a.top === b.top &&
+    a.left === b.left &&
+    a.right === b.right &&
+    a.bottom === b.bottom
+  )
+}
 
 export interface EditorHostProps {
   sessionId: string
@@ -43,8 +118,12 @@ export function EditorHost({
   onExpandSelection,
   onSummarizeSelection
 }: EditorHostProps) {
+  const editorContainerRef = useRef<HTMLDivElement>(null)
   const host = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
+  const appearanceCompartment = useRef(new Compartment())
+  const preferencesRef = useRef(preferences)
+  preferencesRef.current = preferences
   const version = useRef(chapter?.version ?? 1)
   const saved = useRef(chapter?.content ?? '')
   const timer = useRef<number | undefined>(undefined)
@@ -54,6 +133,7 @@ export function EditorHost({
   const blocked = useRef<SaveState | null>(null)
   const applying = useRef(false)
   const selectionInfoRef = useRef<SelectionInfo | null>(null)
+  const menuDismissedRef = useRef(false)
 
   const [selectionInfo, setSelectionInfo] = useState<SelectionInfo | null>(null)
   const [docLength, setDocLength] = useState(() => count(chapter?.content ?? ''))
@@ -164,7 +244,10 @@ export function EditorHost({
       return
     }
 
+    menuDismissedRef.current = false
     selectionInfoRef.current = null
+    setSelectionInfo(null)
+    setSaveState(isReadOnly ? 'read_only' : 'saved')
     version.current = chapter.version
     saved.current = chapter.content
     blocked.current = null
@@ -175,7 +258,8 @@ export function EditorHost({
       activeChapter: chapter,
       content: chapter.content,
       wordCount: initialWords,
-      saveState: isReadOnly ? 'read_only' : 'saved'
+      saveState: isReadOnly ? 'read_only' : 'saved',
+      selection: null
     })
 
     const customShortcuts = Prec.highest(
@@ -225,6 +309,7 @@ export function EditorHost({
       }
 
       if (update.selectionSet || update.docChanged) {
+        menuDismissedRef.current = false
         const sel = update.state.selection.main
         const doc = update.state.doc
         const line = doc.lineAt(sel.head)
@@ -232,21 +317,10 @@ export function EditorHost({
         const colNum = sel.head - line.from + 1
         const selText = sel.from !== sel.to ? doc.sliceString(sel.from, sel.to) : ''
 
-        let rect: SelectionInfo['rect'] = null
-        if (selText.trim() && update.view) {
-          try {
-            const fromCoords = update.view.coordsAtPos(sel.from)
-            const toCoords = update.view.coordsAtPos(sel.to)
-            if (fromCoords) {
-              rect = {
-                top: fromCoords.top,
-                left: fromCoords.left,
-                right: toCoords ? toCoords.right : fromCoords.right,
-                bottom: toCoords ? toCoords.bottom : fromCoords.bottom
-              }
-            }
-          } catch {}
-        }
+        const rect =
+          selText.trim() && update.view
+            ? computeSelectionRect(update.view, sel.from, sel.to)
+            : null
 
         const info: SelectionInfo | null =
           selText || rect
@@ -275,7 +349,8 @@ export function EditorHost({
       keymap.of(historyKeymap),
       customShortcuts,
       updateListener,
-      EditorView.lineWrapping
+      EditorView.lineWrapping,
+      appearanceCompartment.current.of(buildAppearanceExtension(preferencesRef.current))
     ]
 
     const state = EditorState.create({
@@ -289,6 +364,27 @@ export function EditorHost({
     })
 
     viewRef.current = view
+
+    let scrollRaf: number | null = null
+    const syncSelectionRectOnScroll = () => {
+      const current = selectionInfoRef.current
+      if (!current || !current.text.trim() || menuDismissedRef.current) return
+      const nextRect = computeSelectionRect(view, current.from, current.to)
+      if (rectsEqual(current.rect, nextRect)) return
+      const nextInfo: SelectionInfo = { ...current, rect: nextRect }
+      selectionInfoRef.current = nextInfo
+      setSelectionInfo(nextInfo)
+      useEditorStore.setState({ selection: nextInfo })
+    }
+    const scheduleSelectionRectSync = () => {
+      if (scrollRaf !== null) return
+      scrollRaf = window.requestAnimationFrame(() => {
+        scrollRaf = null
+        syncSelectionRectOnScroll()
+      })
+    }
+    view.scrollDOM.addEventListener('scroll', scheduleSelectionRectSync, { passive: true })
+    window.addEventListener('resize', scheduleSelectionRectSync, { passive: true })
 
     const handle: EditorHandle = {
       flush: () => {
@@ -360,6 +456,9 @@ export function EditorHost({
     return () => {
       window.clearTimeout(timer.current)
       window.clearTimeout(countTimer.current)
+      if (scrollRaf !== null) window.cancelAnimationFrame(scrollRaf)
+      view.scrollDOM.removeEventListener('scroll', scheduleSelectionRectSync)
+      window.removeEventListener('resize', scheduleSelectionRectSync)
       view.destroy()
       viewRef.current = null
       setHandleRef.current?.(null)
@@ -369,17 +468,18 @@ export function EditorHost({
     // so listing them here rebuilds CodeMirror until React aborts the tree.
   }, [chapter?.id, isReadOnly, sessionId])
 
-  const contentWidthClass =
-    preferences.contentWidth === 'wide'
-      ? 'max-w-4xl'
-      : preferences.contentWidth === 'full'
-      ? 'max-w-6xl'
-      : 'max-w-2xl'
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({
+      effects: appearanceCompartment.current.reconfigure(buildAppearanceExtension(preferences))
+    })
+  }, [preferences.fontFamily, preferences.indentParagraphs, preferences.contentWidth])
 
   return (
     <div
       data-tour="editor-area"
-      className={`chapter-editor-container flex flex-col flex-1 h-full overflow-hidden bg-[#faf8f5] relative font-${preferences.fontFamily} theme-${preferences.theme}`}
+      className={`chapter-editor-container flex flex-col flex-1 h-full min-h-0 min-w-0 overflow-hidden bg-[#faf8f5] relative font-${preferences.fontFamily} theme-${preferences.theme}`}
     >
       {/* Editor Header */}
       <EditorHeader
@@ -388,7 +488,11 @@ export function EditorHost({
         isZenMode={isZenMode}
         onToggleZenMode={onToggleZenMode}
         onUpdateTitle={(title) => onUpdateChapterTitle?.(title)}
-        onFormatDocument={() => formatDoc(formatNovelParagraphs)}
+        onFormatDocument={() =>
+          formatDoc((text) =>
+            formatNovelParagraphs(text, { indent: !preferences.indentParagraphs })
+          )
+        }
         onOpenFind={() => {
           if (viewRef.current) openSearchPanel(viewRef.current)
         }}
@@ -396,12 +500,10 @@ export function EditorHost({
       />
 
       {/* CodeMirror Host Container */}
-      <div className="flex-1 overflow-y-auto relative flex justify-center">
+      <div ref={editorContainerRef} className="flex-1 min-h-0 min-w-0 relative">
         <div
           ref={host}
-          className={`w-full ${contentWidthClass} px-8 h-full cm-editor font-${preferences.fontFamily} ${
-            preferences.indentParagraphs ? 'indent-paragraphs' : ''
-          }`}
+          className="h-full w-full min-h-0 min-w-0"
           style={{ fontSize: `${preferences.fontSize}px` }}
         />
       </div>
@@ -409,6 +511,7 @@ export function EditorHost({
       {/* Floating Selection Menu for quick AI polish */}
       <EditorFloatingMenu
         selection={selectionInfo}
+        containerRef={editorContainerRef}
         onPolish={onPolishSelection}
         onExpand={onExpandSelection}
         onSummarize={onSummarizeSelection}
@@ -416,7 +519,15 @@ export function EditorHost({
           if (type === 'double') wrapSelection('“', '”')
           if (type === 'angle') wrapSelection('《', '》')
         }}
-        onClose={() => setSelectionInfo(null)}
+        onClose={() => {
+          menuDismissedRef.current = true
+          setSelectionInfo((prev) => {
+            const next = prev ? { ...prev, rect: null } : null
+            selectionInfoRef.current = next
+            useEditorStore.setState({ selection: next })
+            return next
+          })
+        }}
       />
 
       {/* Status Bar */}

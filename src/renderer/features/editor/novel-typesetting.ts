@@ -3,14 +3,23 @@
  * Standard Chinese novel formatting and punctuation normalization helpers
  */
 
+export interface FormatNovelParagraphsOptions {
+  /** Whether to prepend two full-width spaces (skipped when CSS paragraph indentation is active). */
+  indent?: boolean
+}
+
 /**
  * Formats Chinese novel text:
  * 1. Trims each line.
- * 2. If line is not empty, ensures it starts with two full-width Chinese spaces (　　).
+ * 2. When indent is enabled (default), ensures non-empty lines start with two full-width Chinese spaces (　　); otherwise strips leading indentation.
  * 3. Compresses 3 or more consecutive empty lines to standard 1 empty line.
  */
-export function formatNovelParagraphs(text: string): string {
+export function formatNovelParagraphs(
+  text: string,
+  options: FormatNovelParagraphsOptions = {}
+): string {
   if (!text) return ''
+  const indent = options.indent ?? true
   const lines = text.split('\n')
   const formattedLines: string[] = []
   let emptyLineCount = 0
@@ -26,8 +35,7 @@ export function formatNovelParagraphs(text: string): string {
       emptyLineCount = 0
       // Strip any existing leading spaces/tabs/full-width spaces
       const cleanContent = trimmed.replace(/^[\s\u3000\u00A0\t]+/, '')
-      // Add standard 2 full-width spaces indentation
-      formattedLines.push(`　　${cleanContent}`)
+      formattedLines.push(indent ? `　　${cleanContent}` : cleanContent)
     }
   }
 

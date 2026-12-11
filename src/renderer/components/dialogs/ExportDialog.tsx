@@ -55,7 +55,7 @@ export function ExportDialog({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent frame={false} className="max-w-xl" closeLabel="关闭">
+      <DialogContent frame={false} className="flex flex-col w-[min(92vw,576px)] max-w-xl max-h-[85vh]" closeLabel="关闭">
         <DialogHeader>
           <DialogTitle>导出小说作品</DialogTitle>
           <DialogDescription>
@@ -63,27 +63,29 @@ export function ExportDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {error && <p className="inline-error text-xs text-red-600 px-6">{error}</p>}
+        {error && <p className="inline-error text-xs text-red-600 mx-6 shrink-0">{error}</p>}
 
         {successPath ? (
-          <div className="flex flex-col items-center justify-center gap-3 py-6 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
-              <Check size={24} />
+          <>
+            <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center gap-3 px-6 py-6 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-600 shrink-0">
+                <Check size={24} />
+              </div>
+              <h3 className="text-base font-medium text-[#2c2523]">导出成功！</h3>
+              <p className="max-w-md break-all rounded-lg bg-[#f5efe6] p-2 text-xs text-[#7d6b59]">
+                {successPath}
+              </p>
             </div>
-            <h3 className="text-base font-medium text-[#2c2523]">导出成功！</h3>
-            <p className="max-w-md break-all rounded-lg bg-[#f5efe6] p-2 text-xs text-[#7d6b59]">
-              {successPath}
-            </p>
-            <DialogFooter className="w-full pt-4">
+            <DialogFooter className="shrink-0">
               <Button onClick={onClose}>完成</Button>
             </DialogFooter>
-          </div>
+          </>
         ) : (
           <>
-            <div className="flex flex-col gap-4 overflow-y-auto pr-1 px-6">
+            <div className="flex-1 min-h-0 flex flex-col gap-4 overflow-y-auto px-6">
               <div className="flex flex-col gap-3 rounded-xl border border-[#e5ddd3] bg-[#f5efe6] p-4 text-xs">
                 <label className="font-semibold text-[#2c2523]">导出格式</label>
-                <div className="flex gap-6">
+                <div className="flex flex-wrap gap-x-6 gap-y-2">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <Checkbox
                       checked={format === 'txt'}
@@ -101,7 +103,7 @@ export function ExportDialog({
                 </div>
 
                 <label className="font-semibold text-[#2c2523] pt-2">导出范围</label>
-                <div className="flex gap-6">
+                <div className="flex flex-wrap gap-x-6 gap-y-2">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <Checkbox
                       checked={scope === 'all'}
@@ -170,7 +172,7 @@ export function ExportDialog({
               )}
             </div>
 
-            <DialogFooter>
+            <DialogFooter className="shrink-0">
               <Button type="button" variant="ghost" onClick={onClose}>
                 取消
               </Button>

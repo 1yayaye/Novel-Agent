@@ -28,10 +28,9 @@ import type {
   SummaryRelationGraph,
   SummarySystemAssessment
 } from '../../../shared/contracts/book-summary'
-import { Dialog, DialogContent } from '@appica/ui-react/dialog'
+import { Dialog, DialogContent, DialogTitle } from '@appica/ui-react/dialog'
 import { Button } from '@appica/ui-react/button'
 import { Badge } from '@appica/ui-react/badge'
-import { Card } from '@appica/ui-react/card'
 import { ScrollArea } from '@appica/ui-react/scroll-area'
 import { IconButton } from '../common/IconButton'
 import { useToast } from '../common/Toast'
@@ -344,17 +343,17 @@ export function BookSummaryDialog({
       <DialogContent
         frame={false}
         closeButton={false}
-        className="flex flex-col w-[94vw] max-w-[94vw] h-[92vh] max-h-[92vh] bg-[#faf8f5] rounded-2xl shadow-2xl overflow-hidden border border-[#e5ddd3]"
+        className="flex flex-col w-[94vw] max-w-[94vw] h-[92vh] max-h-[92vh] bg-[#faf8f5] rounded-2xl shadow-2xl overflow-hidden border border-[#e5ddd3] [&>[data-slot=dialog-content]]:pt-0 [&>[data-slot=dialog-content]]:pb-0"
       >
         {/* Header */}
-        <header className="dialog-header px-6 pt-5 pb-3 border-b border-[#e5ddd3] bg-white flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#e8f3ee] text-[#2d6a4f]">
+        <header className="dialog-header px-6 pt-5 pb-3 border-b border-[#e5ddd3] bg-white flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#e8f3ee] text-[#2d6a4f] shrink-0">
               <ListTree size={20} />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold text-[#2c2523] font-serif">全书剧情提取与大纲成果</h2>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <DialogTitle className="text-base font-bold text-[#2c2523] font-serif">全书剧情提取与大纲成果</DialogTitle>
                 {task && (
                   <Badge
                     variant={
@@ -379,7 +378,7 @@ export function BookSummaryDialog({
                   </Badge>
                 )}
               </div>
-              <p className="text-xs text-[#7d6b59]">
+              <p className="text-xs text-[#7d6b59] break-words">
                 {bookSummary
                   ? `来源覆盖 ${bookSummary.sources.length} 章，共 ${bookSummary.totalChars.toLocaleString()} 字 · 阶段合并上限 ${(bookSummary.stageSize / 10000).toFixed(0)} 万字`
                   : '深度分阶段提炼主线、阶段大总结、8类专项资料与全书宏观大纲'}
@@ -387,7 +386,7 @@ export function BookSummaryDialog({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {isRunning && (
               <>
                 <Button
@@ -477,22 +476,22 @@ export function BookSummaryDialog({
         {/* Stale Alert Banner */}
         {isStale && (
           <div className="bg-amber-50 border-b border-amber-200 px-6 py-2.5 flex items-center justify-between text-xs text-amber-800 shrink-0">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <AlertTriangle size={15} className="text-amber-600 shrink-0" />
-              <span>
+              <span className="break-words min-w-0">
                 <strong>提示：</strong>章节正文、删除或排序在任务之后发生变动，当前任务产物标记为「已过时」。已有资料仍可查看、复制和导出，但不能续跑或应用大纲，建议重新发起全书总结。
               </span>
             </div>
           </div>
         )}
 
-        {error && <div className="bg-red-50 text-red-700 px-6 py-2 text-xs border-b border-red-200">{error}</div>}
+        {error && <div className="bg-red-50 text-red-700 px-6 py-2 text-xs border-b border-red-200 shrink-0 break-words">{error}</div>}
 
         {/* Main Content Layout */}
-        <div className="flex-1 flex min-h-0 overflow-hidden">
+        <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
           {/* Left Column: Step Navigation Tree */}
-          <aside className="w-80 border-r border-[#e5ddd3] bg-white flex flex-col shrink-0">
-            <div className="p-3 border-b border-[#e5ddd3] flex flex-col gap-2">
+          <aside className="w-72 md:w-80 border-r border-[#e5ddd3] bg-white flex flex-col min-h-0 shrink-0">
+            <div className="p-3 border-b border-[#e5ddd3] flex flex-col gap-2 shrink-0">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-semibold text-[#7d6b59]">
                   执行步骤 ({completedCount} / {totalCount})
@@ -507,7 +506,7 @@ export function BookSummaryDialog({
               </div>
 
               {/* Filter Chips */}
-              <div className="flex gap-1 pt-1">
+              <div className="flex flex-wrap gap-1 pt-1">
                 <Button
                   variant="ghost"
                   size="sm"
@@ -543,8 +542,8 @@ export function BookSummaryDialog({
               </div>
             </div>
 
-            <ScrollArea className="flex-1 p-2">
-              <div className="flex flex-col gap-1 pb-4">
+            <ScrollArea className="flex-1 min-h-0">
+              <div className="flex flex-col gap-1 p-2 pb-4 min-w-0">
                 {filteredSteps.map((item, idx) => {
                   const isSelected = item.stepId === selectedStepId
                   const isItemCompleted = item.state === 'completed'
@@ -555,13 +554,13 @@ export function BookSummaryDialog({
                     <div
                       key={item.stepId}
                       onClick={() => setSelectedStepId(item.stepId)}
-                      className={`group flex items-center justify-between p-2.5 rounded-xl border text-left cursor-pointer transition-colors ${
+                      className={`group flex items-center justify-between gap-2 p-2.5 rounded-xl border text-left cursor-pointer transition-colors min-w-0 ${
                         isSelected
                           ? 'bg-[#e8f3ee] border-[#2d6a4f] text-[#2c2523]'
                           : 'bg-white border-[#f0eae1] hover:border-[#dacdbe] text-[#7d6b59]'
                       }`}
                     >
-                      <div className="flex items-center gap-2 min-w-0">
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
                         {isItemCompleted ? (
                           <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
                         ) : isItemRunning ? (
@@ -587,7 +586,7 @@ export function BookSummaryDialog({
                         <Button
                           variant="ghost"
                           size="icon-sm"
-                          className="h-6 w-6 text-red-600 hover:bg-red-50 p-0"
+                          className="h-6 w-6 text-red-600 hover:bg-red-50 p-0 shrink-0"
                           title="重试此失败步骤"
                           onClick={(e) => {
                             e.stopPropagation()
@@ -605,25 +604,25 @@ export function BookSummaryDialog({
           </aside>
 
           {/* Right Column: Artifact & Detail Pane */}
-          <main className="flex-1 flex flex-col min-w-0 bg-[#faf8f5] overflow-hidden">
+          <main className="flex-1 flex flex-col min-w-0 min-h-0 bg-[#faf8f5] overflow-hidden">
             {currentStepInfo ? (
-              <div className="flex-1 flex flex-col min-h-0">
+              <div className="flex-1 flex flex-col min-h-0 min-w-0">
                 {/* Detail Header */}
-                <div className="p-4 px-6 border-b border-[#e5ddd3] bg-white flex items-center justify-between shrink-0">
-                  <div className="flex flex-col gap-0.5">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-sm font-bold text-[#2c2523]">{currentStepInfo.plan.title}</h3>
-                      <Badge variant="outline" className="text-[11px]">
+                <div className="p-4 px-6 border-b border-[#e5ddd3] bg-white flex flex-wrap items-center justify-between gap-3 shrink-0">
+                  <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <h3 className="text-sm font-bold text-[#2c2523] break-words min-w-0">{currentStepInfo.plan.title}</h3>
+                      <Badge variant="outline" className="text-[11px] shrink-0">
                         {STEP_KIND_LABELS[currentStepInfo.plan.kind] || currentStepInfo.plan.kind}
                       </Badge>
                       {currentStepInfo.artifact?.notApplicable && (
-                        <Badge variant="secondary" className="text-[11px] bg-slate-100 text-slate-600">
+                        <Badge variant="secondary" className="text-[11px] bg-slate-100 text-slate-600 shrink-0">
                           不适用（本地记录）
                         </Badge>
                       )}
                     </div>
                     {currentStepInfo.artifact?.ranges && currentStepInfo.artifact.ranges.length > 0 && (
-                      <span className="text-[11px] text-[#7d6b59]">
+                      <span className="text-[11px] text-[#7d6b59] break-words">
                         覆盖范围：
                         {currentStepInfo.artifact.ranges
                           .map((r) => {
@@ -637,7 +636,7 @@ export function BookSummaryDialog({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {currentStepInfo.artifact && (
                       <Button
                         size="sm"
@@ -667,139 +666,141 @@ export function BookSummaryDialog({
                 </div>
 
                 {/* Detail Body */}
-                <ScrollArea className="flex-1 p-6">
-                  <div className="max-w-4xl mx-auto flex flex-col gap-4 pb-12">
-                    {/* System Assessment Card */}
-                    {currentStepInfo.artifact?.assessment && (
-                      <Card className="p-4 bg-white border border-[#dacdbe] rounded-xl flex flex-col gap-3 shadow-sm">
-                        <div className="flex items-center justify-between border-b border-[#f0eae1] pb-2">
-                          <div className="flex items-center gap-2">
-                            <Sparkles size={16} className="text-[#2d6a4f]" />
-                            <span className="text-xs font-bold text-[#2c2523]">作品体系适用性判断</span>
-                          </div>
-                          <Badge variant={currentStepInfo.artifact.assessment.applicable ? 'primary' : 'secondary'}>
-                            {currentStepInfo.artifact.assessment.applicable ? '适用体系' : '不适用体系'}
-                          </Badge>
-                        </div>
-                        <div className="grid gap-2 text-xs">
-                          {currentStepInfo.artifact.assessment.label && (
-                            <div>
-                              <span className="font-semibold text-[#7d6b59]">体系类别：</span>
-                              <span className="text-[#2c2523] font-medium">{currentStepInfo.artifact.assessment.label}</span>
+                <ScrollArea className="flex-1 min-h-0">
+                  <div className="p-6 min-w-0">
+                    <div className="max-w-4xl mx-auto flex flex-col gap-4 pb-12 min-w-0">
+                      {/* System Assessment Card */}
+                      {currentStepInfo.artifact?.assessment && (
+                        <div className="p-4 bg-white border border-[#dacdbe] rounded-xl flex flex-col gap-3 shadow-sm min-w-0">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f0eae1] pb-2">
+                            <div className="flex items-center gap-2">
+                              <Sparkles size={16} className="text-[#2d6a4f] shrink-0" />
+                              <span className="text-xs font-bold text-[#2c2523]">作品体系适用性判断</span>
                             </div>
-                          )}
-                          <div>
-                            <span className="font-semibold text-[#7d6b59]">判断理由：</span>
-                            <span className="text-[#2c2523] leading-relaxed">{currentStepInfo.artifact.assessment.reason}</span>
+                            <Badge variant={currentStepInfo.artifact.assessment.applicable ? 'primary' : 'secondary'}>
+                              {currentStepInfo.artifact.assessment.applicable ? '适用体系' : '不适用体系'}
+                            </Badge>
                           </div>
-                          {currentStepInfo.artifact.assessment.fields.length > 0 && (
-                            <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                              <span className="font-semibold text-[#7d6b59]">关键字段：</span>
-                              {currentStepInfo.artifact.assessment.fields.map((f, i) => (
-                                <Badge key={i} variant="outline" className="text-[10px] bg-[#fcf9f8]">
-                                  {f}
-                                </Badge>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </Card>
-                    )}
-
-                    {/* Relation Graph Card */}
-                    {currentStepInfo.artifact?.graph && (
-                      <Card className="p-4 bg-white border border-[#dacdbe] rounded-xl flex flex-col gap-3 shadow-sm">
-                        <div className="flex items-center justify-between border-b border-[#f0eae1] pb-2">
-                          <div className="flex items-center gap-2">
-                            <Users size={16} className="text-[#2d6a4f]" />
-                            <span className="text-xs font-bold text-[#2c2523]">
-                              人物关系图谱 ({currentStepInfo.artifact.graph.nodes.length} 角色 · {currentStepInfo.artifact.graph.edges.length} 条关系)
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Character Nodes Chips */}
-                        <div className="flex flex-wrap gap-2">
-                          {currentStepInfo.artifact.graph.nodes.map((node) => (
-                            <div
-                              key={node.id}
-                              className="px-2.5 py-1.5 rounded-lg bg-[#f5efe6] border border-[#e5ddd3] text-xs flex items-center gap-1.5"
-                            >
-                              <span className="font-bold text-[#2c2523]">{node.name}</span>
-                              <span className="text-[10px] text-[#7d6b59]">({node.role})</span>
-                              <Badge variant="outline" className="text-[9px] px-1 py-0 h-4 bg-white">
-                                权重 {node.weight}
-                              </Badge>
-                            </div>
-                          ))}
-                        </div>
-
-                        {/* Relationships Table / List */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2">
-                          {currentStepInfo.artifact.graph.edges.map((edge, i) => {
-                            const sourceNode = currentStepInfo.artifact!.graph!.nodes.find((n) => n.id === edge.source)
-                            const targetNode = currentStepInfo.artifact!.graph!.nodes.find((n) => n.id === edge.target)
-                            return (
-                              <div
-                                key={i}
-                                className="p-2.5 rounded-lg border border-[#e5ddd3] bg-[#faf8f5] flex items-center justify-between text-xs"
-                              >
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-semibold text-[#2c2523]">{sourceNode?.name || edge.source}</span>
-                                  <ArrowRight size={12} className="text-[#baa997]" />
-                                  <span className="font-semibold text-[#2c2523]">{targetNode?.name || edge.target}</span>
-                                </div>
-                                <div className="flex items-center gap-1">
-                                  <span className="text-[#2d6a4f] font-medium">{edge.label}</span>
-                                  <span className="text-[10px] text-[#baa997]">[{edge.type} · 强度{edge.strength}]</span>
-                                </div>
+                          <div className="grid gap-2 text-xs min-w-0">
+                            {currentStepInfo.artifact.assessment.label && (
+                              <div className="break-words">
+                                <span className="font-semibold text-[#7d6b59]">体系类别：</span>
+                                <span className="text-[#2c2523] font-medium">{currentStepInfo.artifact.assessment.label}</span>
                               </div>
-                            )
-                          })}
+                            )}
+                            <div className="break-words">
+                              <span className="font-semibold text-[#7d6b59]">判断理由：</span>
+                              <span className="text-[#2c2523] leading-relaxed break-words">{currentStepInfo.artifact.assessment.reason}</span>
+                            </div>
+                            {currentStepInfo.artifact.assessment.fields.length > 0 && (
+                              <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                                <span className="font-semibold text-[#7d6b59]">关键字段：</span>
+                                {currentStepInfo.artifact.assessment.fields.map((f, i) => (
+                                  <Badge key={i} variant="outline" className="text-[10px] bg-[#fcf9f8]">
+                                    {f}
+                                  </Badge>
+                                ))}
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </Card>
-                    )}
+                      )}
 
-                    {/* Markdown Content Display */}
-                    {currentStepInfo.artifact ? (
-                      <div className="bg-white p-6 rounded-2xl border border-[#e5ddd3] shadow-sm">
-                        <div className="prose prose-sm max-w-none text-xs leading-relaxed text-[#2c2523] whitespace-pre-wrap font-sans">
-                          {currentStepInfo.artifact.content}
+                      {/* Relation Graph Card */}
+                      {currentStepInfo.artifact?.graph && (
+                        <div className="p-4 bg-white border border-[#dacdbe] rounded-xl flex flex-col gap-3 shadow-sm min-w-0">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f0eae1] pb-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Users size={16} className="text-[#2d6a4f] shrink-0" />
+                              <span className="text-xs font-bold text-[#2c2523] break-words">
+                                人物关系图谱 ({currentStepInfo.artifact.graph.nodes.length} 角色 · {currentStepInfo.artifact.graph.edges.length} 条关系)
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Character Nodes Chips */}
+                          <div className="flex flex-wrap gap-2">
+                            {currentStepInfo.artifact.graph.nodes.map((node) => (
+                              <div
+                                key={node.id}
+                                className="px-2.5 py-1.5 rounded-lg bg-[#f5efe6] border border-[#e5ddd3] text-xs flex flex-wrap items-center gap-1.5 min-w-0"
+                              >
+                                <span className="font-bold text-[#2c2523] break-words">{node.name}</span>
+                                <span className="text-[10px] text-[#7d6b59]">({node.role})</span>
+                                <Badge variant="outline" className="text-[9px] px-1 py-0 h-4 bg-white shrink-0">
+                                  权重 {node.weight}
+                                </Badge>
+                              </div>
+                            ))}
+                          </div>
+
+                          {/* Relationships Table / List */}
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2">
+                            {currentStepInfo.artifact.graph.edges.map((edge, i) => {
+                              const sourceNode = currentStepInfo.artifact!.graph!.nodes.find((n) => n.id === edge.source)
+                              const targetNode = currentStepInfo.artifact!.graph!.nodes.find((n) => n.id === edge.target)
+                              return (
+                                <div
+                                  key={i}
+                                  className="p-2.5 rounded-lg border border-[#e5ddd3] bg-[#faf8f5] flex flex-wrap items-center justify-between gap-2 text-xs min-w-0"
+                                >
+                                  <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                    <span className="font-semibold text-[#2c2523] break-words">{sourceNode?.name || edge.source}</span>
+                                    <ArrowRight size={12} className="text-[#baa997] shrink-0" />
+                                    <span className="font-semibold text-[#2c2523] break-words">{targetNode?.name || edge.target}</span>
+                                  </div>
+                                  <div className="flex items-center gap-1 min-w-0 flex-wrap">
+                                    <span className="text-[#2d6a4f] font-medium break-words">{edge.label}</span>
+                                    <span className="text-[10px] text-[#baa997]">[{edge.type} · 强度{edge.strength}]</span>
+                                  </div>
+                                </div>
+                              )
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    ) : currentStepInfo.step?.state === 'running' ? (
-                      <div className="py-24 text-center text-xs text-[#7d6b59] flex flex-col items-center gap-3">
-                        <Loader2 size={28} className="animate-spin text-[#2d6a4f]" />
-                        <div className="font-medium text-sm text-[#2c2523]">正在调用大模型生成此步骤资料...</div>
-                        <p className="text-[#baa997] max-w-md">
-                          依据全书原文正文事实与已提炼的阶段账本，进行严格无幻觉提炼。步骤完成后将在此自动呈现。
-                        </p>
-                      </div>
-                    ) : currentStepInfo.step?.state === 'failed' ? (
-                      <div className="py-16 text-center text-xs text-red-600 flex flex-col items-center gap-3">
-                        <XCircle size={28} className="text-red-500" />
-                        <div className="font-medium text-sm text-[#2c2523]">此步骤执行失败</div>
-                        <p className="text-red-500 max-w-md">{currentStepInfo.step.errorMessage || '模型调用发生异常或响应格式不符合规范'}</p>
-                        {!isReadOnly && !isStale && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="text-button gap-1 mt-2"
-                            disabled={actionLoading}
-                            onClick={() => void handleRetryStep(currentStepInfo.plan.stepId)}
-                          >
-                            <RotateCw size={13} />
-                            <span>重试此步骤</span>
-                          </Button>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="py-24 text-center text-xs text-[#baa997] flex flex-col items-center gap-2">
-                        <FileText size={28} className="opacity-40" />
-                        <div>等待前序依赖步骤完成</div>
-                        <p className="text-[11px] max-w-md">全书总结遵循严格先后流转序列，待前序步骤产出后本步将自动开始。</p>
-                      </div>
-                    )}
+                      )}
+
+                      {/* Markdown Content Display */}
+                      {currentStepInfo.artifact ? (
+                        <div className="bg-white p-6 rounded-2xl border border-[#e5ddd3] shadow-sm min-w-0">
+                          <div className="prose prose-sm max-w-none text-xs leading-relaxed text-[#2c2523] whitespace-pre-wrap break-words font-sans min-w-0">
+                            {currentStepInfo.artifact.content}
+                          </div>
+                        </div>
+                      ) : currentStepInfo.step?.state === 'running' ? (
+                        <div className="py-24 text-center text-xs text-[#7d6b59] flex flex-col items-center gap-3">
+                          <Loader2 size={28} className="animate-spin text-[#2d6a4f]" />
+                          <div className="font-medium text-sm text-[#2c2523]">正在调用大模型生成此步骤资料...</div>
+                          <p className="text-[#baa997] max-w-md">
+                            依据全书原文正文事实与已提炼的阶段账本，进行严格无幻觉提炼。步骤完成后将在此自动呈现。
+                          </p>
+                        </div>
+                      ) : currentStepInfo.step?.state === 'failed' ? (
+                        <div className="py-16 text-center text-xs text-red-600 flex flex-col items-center gap-3">
+                          <XCircle size={28} className="text-red-500" />
+                          <div className="font-medium text-sm text-[#2c2523]">此步骤执行失败</div>
+                          <p className="text-red-500 max-w-md break-words">{currentStepInfo.step.errorMessage || '模型调用发生异常或响应格式不符合规范'}</p>
+                          {!isReadOnly && !isStale && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="text-button gap-1 mt-2"
+                              disabled={actionLoading}
+                              onClick={() => void handleRetryStep(currentStepInfo.plan.stepId)}
+                            >
+                              <RotateCw size={13} />
+                              <span>重试此步骤</span>
+                            </Button>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="py-24 text-center text-xs text-[#baa997] flex flex-col items-center gap-2">
+                          <FileText size={28} className="opacity-40" />
+                          <div>等待前序依赖步骤完成</div>
+                          <p className="text-[11px] max-w-md">全书总结遵循严格先后流转序列，待前序步骤产出后本步将自动开始。</p>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </ScrollArea>
               </div>
@@ -811,95 +812,101 @@ export function BookSummaryDialog({
           </main>
         </div>
 
-        {/* Outline Comparison Dialog Overlay */}
-        {showOutlineComparison && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
-            <div className="flex flex-col w-[85vw] max-w-[85vw] h-[80vh] max-h-[80vh] bg-white rounded-2xl shadow-2xl border border-[#e5ddd3] overflow-hidden">
-              <header className="dialog-header px-6 pt-5 pb-3 border-b border-[#e5ddd3] flex items-center justify-between shrink-0">
-                <div className="flex items-center gap-2">
-                  <GitCompare size={18} className="text-[#2d6a4f]" />
-                  <h3 className="text-sm font-bold text-[#2c2523]">全书大纲双栏对比与应用</h3>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="text-button"
-                    onClick={() => setShowOutlineComparison(false)}
-                  >
-                    取消
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={applyingOutline || isReadOnly || isStale}
-                    className="primary-button gap-1"
-                    onClick={() => void handleApplyOutline()}
-                  >
-                    <Check size={14} />
-                    <span>{applyingOutline ? '应用中...' : '应用为全书大纲草稿'}</span>
-                  </Button>
-                  <IconButton label="关闭" onClick={() => setShowOutlineComparison(false)}>
-                    <X size={16} />
-                  </IconButton>
-                </div>
-              </header>
+        {/* Outline Comparison Modal (Real nested Dialog for focus trap & Esc dismissal) */}
+        <Dialog open={showOutlineComparison} onOpenChange={(open) => { if (!open) setShowOutlineComparison(false) }}>
+          <DialogContent
+            frame={false}
+            closeButton={false}
+            className="flex flex-col w-[85vw] max-w-[85vw] h-[80vh] max-h-[85vh] bg-white rounded-2xl shadow-2xl border border-[#e5ddd3] overflow-hidden [&>[data-slot=dialog-content]]:pt-0 [&>[data-slot=dialog-content]]:pb-0"
+          >
+            <header className="dialog-header px-6 pt-5 pb-3 border-b border-[#e5ddd3] flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <GitCompare size={18} className="text-[#2d6a4f] shrink-0" />
+                <DialogTitle className="text-sm font-bold text-[#2c2523]">全书大纲双栏对比与应用</DialogTitle>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="text-button"
+                  onClick={() => setShowOutlineComparison(false)}
+                >
+                  取消
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={applyingOutline || isReadOnly || isStale}
+                  className="primary-button gap-1"
+                  onClick={() => void handleApplyOutline()}
+                >
+                  <Check size={14} />
+                  <span>{applyingOutline ? '应用中...' : '应用为全书大纲草稿'}</span>
+                </Button>
+                <IconButton label="关闭" onClick={() => setShowOutlineComparison(false)}>
+                  <X size={16} />
+                </IconButton>
+              </div>
+            </header>
 
-              <div className="flex-1 grid grid-cols-2 min-h-0 divide-x divide-[#e5ddd3]">
-                {/* Left: Current Outline */}
-                <div className="flex flex-col min-h-0">
-                  <div className="p-2.5 px-4 bg-[#fcf9f8] border-b border-[#e5ddd3] text-xs font-semibold text-[#7d6b59] flex items-center justify-between">
-                    <span>当前项目全书大纲 {currentOutline ? `(版本 v${currentOutline.version} · ${currentOutline.state === 'confirmed' ? '已确认' : '草稿'})` : '(暂未创建大纲)'}</span>
-                    {onOpenOutlineEditor && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-6 text-[11px] text-[#2d6a4f] p-1"
-                        onClick={() => {
-                          setShowOutlineComparison(false)
-                          onOpenOutlineEditor()
-                        }}
-                      >
-                        前往大纲编辑器
-                      </Button>
-                    )}
-                  </div>
-                  <ScrollArea className="flex-1 p-4 bg-white">
+            <div className="flex-1 grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] min-h-0 overflow-hidden divide-y md:divide-y-0 md:divide-x divide-[#e5ddd3]">
+              {/* Left: Current Outline */}
+              <div className="flex flex-col min-h-0 min-w-0 bg-white">
+                <div className="p-2.5 px-4 bg-[#fcf9f8] border-b border-[#e5ddd3] text-xs font-semibold text-[#7d6b59] flex flex-wrap items-center justify-between gap-2 shrink-0">
+                  <span className="min-w-0 break-words">当前项目全书大纲 {currentOutline ? `(版本 v${currentOutline.version} · ${currentOutline.state === 'confirmed' ? '已确认' : '草稿'})` : '(暂未创建大纲)'}</span>
+                  {onOpenOutlineEditor && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 text-[11px] text-[#2d6a4f] p-1 shrink-0"
+                      onClick={() => {
+                        setShowOutlineComparison(false)
+                        onOpenOutlineEditor()
+                      }}
+                    >
+                      前往大纲编辑器
+                    </Button>
+                  )}
+                </div>
+                <ScrollArea className="flex-1 min-h-0 bg-white">
+                  <div className="p-4 min-w-0">
                     {loadingOutline ? (
                       <div className="py-12 text-center text-xs text-[#baa997]">加载当前大纲中...</div>
                     ) : (
-                      <pre className="text-xs leading-relaxed text-[#2c2523] whitespace-pre-wrap font-sans">
+                      <pre className="text-xs leading-relaxed text-[#2c2523] whitespace-pre-wrap break-words font-sans min-w-0">
                         {currentOutline?.content || '（当前项目尚未保存全书大纲，应用后将创建全书大纲草稿）'}
                       </pre>
                     )}
-                  </ScrollArea>
-                </div>
-
-                {/* Right: Summary Candidate Outline */}
-                <div className="flex flex-col min-h-0 bg-[#faf8f5]">
-                  <div className="p-2.5 px-4 bg-[#e8f3ee] border-b border-[#e5ddd3] text-xs font-semibold text-[#2d6a4f] flex items-center justify-between">
-                    <span>全书总结提炼的候选大纲 (基于全书正文事实)</span>
-                    <Badge variant="outline" className="text-[10px] bg-white text-[#2d6a4f]">
-                      候选草稿
-                    </Badge>
                   </div>
-                  <ScrollArea className="flex-1 p-4">
-                    <pre className="text-xs leading-relaxed text-[#2c2523] whitespace-pre-wrap font-sans">
-                      {bookSummary?.outlineCandidate || '（暂无大纲候选）'}
-                    </pre>
-                  </ScrollArea>
-                </div>
+                </ScrollArea>
               </div>
 
-              <footer className="dialog-footer px-6 py-2.5 bg-[#fcf9f8] border-t border-[#e5ddd3] text-[11px] text-[#7d6b59] flex items-center justify-between shrink-0">
-                <span>
-                  应用后将保存为全书大纲草稿 (`draft`)，并使用乐观锁校验版本。作者可在编辑器中再次修改并确认。
-                </span>
-                <span className="text-[#baa997]">版本冲突将自动终止覆盖，保障作者权威性</span>
-              </footer>
+              {/* Right: Summary Candidate Outline */}
+              <div className="flex flex-col min-h-0 min-w-0 bg-[#faf8f5]">
+                <div className="p-2.5 px-4 bg-[#e8f3ee] border-b border-[#e5ddd3] text-xs font-semibold text-[#2d6a4f] flex flex-wrap items-center justify-between gap-2 shrink-0">
+                  <span className="min-w-0 break-words">全书总结提炼的候选大纲 (基于全书正文事实)</span>
+                  <Badge variant="outline" className="text-[10px] bg-white text-[#2d6a4f] shrink-0">
+                    候选草稿
+                  </Badge>
+                </div>
+                <ScrollArea className="flex-1 min-h-0">
+                  <div className="p-4 min-w-0">
+                    <pre className="text-xs leading-relaxed text-[#2c2523] whitespace-pre-wrap break-words font-sans min-w-0">
+                      {bookSummary?.outlineCandidate || '（暂无大纲候选）'}
+                    </pre>
+                  </div>
+                </ScrollArea>
+              </div>
             </div>
-          </div>
-        )}
+
+            <footer className="dialog-footer mt-0 px-6 py-2.5 bg-[#fcf9f8] border-t border-[#e5ddd3] text-[11px] text-[#7d6b59] flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <span className="min-w-0">
+                应用后将保存为全书大纲草稿 (`draft`)，并使用乐观锁校验版本。作者可在编辑器中再次修改并确认。
+              </span>
+              <span className="text-[#baa997] shrink-0">版本冲突将自动终止覆盖，保障作者权威性</span>
+            </footer>
+          </DialogContent>
+        </Dialog>
       </DialogContent>
     </Dialog>
   )

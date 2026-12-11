@@ -22,9 +22,9 @@ export function PromptBar({
   onCancel
 }: PromptBarProps) {
   return (
-    <div className="chat-input-box relative flex items-end gap-2 p-2 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 shadow-sm transition-all focus-within:border-slate-400 dark:focus-within:border-slate-600">
+    <div className="chat-input-box relative flex items-end gap-2 p-2 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 shadow-sm transition-all focus-within:border-[#2d6a4f] focus-within:ring-2 focus-within:ring-[#2d6a4f]/15 dark:focus-within:border-slate-500">
       <textarea
-        className="chat-input-textarea min-w-0 w-full resize-none bg-transparent text-[13px] leading-relaxed text-slate-800 dark:text-slate-100 outline-none placeholder:text-slate-400"
+        className="chat-input-textarea appearance-none min-w-0 flex-1 w-full min-h-[44px] max-h-[40vh] resize-y border-0 bg-transparent p-1.5 text-[13px] leading-relaxed text-slate-800 dark:text-slate-100 shadow-none outline-none focus:outline-none focus:ring-0 placeholder:text-slate-400"
         placeholder={placeholder}
         value={value}
         disabled={disabled || isStreaming}
@@ -41,8 +41,8 @@ export function PromptBar({
       {isStreaming ? (
         <Button
           variant="destructive"
-          className="danger-button"
-          style={{ height: 42, padding: '0 16px', display: 'flex', alignItems: 'center', gap: 6 }}
+          size="sm"
+          className="h-9 px-3.5 rounded-lg shrink-0 whitespace-nowrap inline-flex items-center gap-1.5"
           onClick={onCancel}
         >
           <StopCircle size={15} />
@@ -51,8 +51,8 @@ export function PromptBar({
       ) : (
         <Button
           variant="primary"
-          className="primary-button"
-          style={{ height: 42, padding: '0 16px', display: 'flex', alignItems: 'center', gap: 6 }}
+          size="sm"
+          className="h-9 px-3.5 rounded-lg shrink-0 whitespace-nowrap inline-flex items-center gap-1.5"
           disabled={disabled || !value.trim()}
           onClick={onSubmit}
         >

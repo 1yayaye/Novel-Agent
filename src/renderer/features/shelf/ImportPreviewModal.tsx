@@ -5,12 +5,26 @@ import { errorText } from '../../utils/formatters'
 import { count } from '../../../shared/text-counter'
 import { getChapterNumber } from '../../utils/chapter-numbering'
 import { Button } from '@appica/ui-react/button'
-import { Dialog, DialogContent } from '@appica/ui-react/dialog'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@appica/ui-react/dialog'
 import { Input } from '@appica/ui-react/input'
 import { Textarea } from '@appica/ui-react/textarea'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@appica/ui-react/select'
 
 type PreviewChapter = { id: string; title: string; content: string }
+
+const ENCODING_LABELS: Record<NonNullable<ImportPreviewResult>['encoding'], string> = {
+  utf8: 'UTF-8',
+  utf16le: 'UTF-16 LE',
+  utf16be: 'UTF-16 BE',
+  gb18030: 'GB18030'
+}
 
 export function ImportPreviewModal({
   preview,
@@ -138,24 +152,27 @@ export function ImportPreviewModal({
       <DialogContent
         frame={false}
         closeButton={false}
-        className="flex flex-col w-full max-w-5xl h-[88vh] overflow-hidden"
+        className="flex flex-col w-[min(92vw,960px)] h-[88vh] overflow-hidden"
         aria-label="导入小说原文预览"
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#e5ddd3] bg-[#faf8f5]">
-          <div>
-            <h2 className="text-lg font-bold text-[#2c2523] font-serif">导入预览</h2>
-            <p className="text-xs text-[#7d6b59]">确认章节划分与正文排版无误后创建本地工程。</p>
+        <DialogHeader className="flex-row flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-[#e5ddd3] bg-[#faf8f5] shrink-0">
+          <div className="min-w-0">
+            <DialogTitle className="text-lg font-bold text-[#2c2523] font-serif">导入预览</DialogTitle>
+            <DialogDescription className="text-xs text-[#7d6b59]">
+              确认章节划分与正文排版无误后创建本地工程。
+            </DialogDescription>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 shrink-0">
             <div className="flex items-center gap-2 text-xs text-[#7d6b59]">
-              <span>文件编码:</span>
+              <span className="shrink-0 whitespace-nowrap">文件编码:</span>
               <Select
                 value={pendingEncoding ?? encoding}
+                items={ENCODING_LABELS}
                 onValueChange={(val) => setPendingEncoding(val as typeof encoding)}
                 size="sm"
               >
-                <SelectTrigger className="w-28 h-7 text-xs bg-[#efe6da]">
+                <SelectTrigger className="w-28 h-7 text-xs bg-[#efe6da] shrink-0">
                   <SelectValue placeholder="选择编码" />
                 </SelectTrigger>
                 <SelectContent>
@@ -170,21 +187,21 @@ export function ImportPreviewModal({
               variant="ghost"
               size="icon-sm"
               onClick={onClose}
-              className="p-1.5 text-[#7d6b59] hover:bg-[#efe6da] rounded-lg transition-colors"
+              className="p-1.5 text-[#7d6b59] hover:bg-[#efe6da] rounded-lg transition-colors shrink-0"
               aria-label="关闭预览"
             >
               <X size={18} />
             </Button>
           </div>
-        </div>
+        </DialogHeader>
 
         {pendingEncoding && (
-          <div className="px-6 py-2 bg-amber-50 border-b border-amber-200 flex items-center justify-between text-xs text-amber-800">
-            <span className="flex items-center gap-1.5">
-              <AlertTriangle size={14} />
-              切换编码将根据新编码重新解析源文件，重置当前的章节调整。
+          <div className="px-6 py-2 bg-amber-50 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 shrink-0">
+            <span className="flex items-center gap-1.5 min-w-0">
+              <AlertTriangle size={14} className="shrink-0" />
+              <span>切换编码将根据新编码重新解析源文件，重置当前的章节调整。</span>
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               <Button size="sm" variant="ghost" onClick={() => setPendingEncoding(undefined)}>
                 取消
               </Button>
@@ -196,23 +213,24 @@ export function ImportPreviewModal({
         )}
 
         {/* Project Meta info */}
-        <div className="px-6 py-3 border-b border-[#e5ddd3] bg-[#f5efe6]/50 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3 flex-1 max-w-md">
-            <span className="text-xs font-medium text-[#7d6b59] shrink-0">作品名称:</span>
+        <div className="px-6 py-3 border-b border-[#e5ddd3] bg-[#f5efe6]/50 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 flex-1 min-w-[220px] max-w-md">
+            <span className="text-xs font-medium text-[#7d6b59] shrink-0 whitespace-nowrap">作品名称:</span>
             <Input
+              inputSize="sm"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               aria-label="作品名称"
               placeholder="请输入小说作品名称"
-              className="flex-1 bg-[#faf8f5] border border-[#dacdbe] rounded-lg px-3 py-1.5 text-xs text-[#2c2523] focus:outline-none focus:ring-2 focus:ring-[#2d6a4f]/30"
+              className="flex-1 min-w-0 h-8 bg-[#faf8f5] border border-[#dacdbe] rounded-lg px-3 py-1 text-xs text-[#2c2523] focus:outline-none focus:ring-2 focus:ring-[#2d6a4f]/30"
             />
           </div>
-          <div className="flex items-center gap-3 text-xs text-[#7d6b59]">
-            <span className="font-mono text-[11px] max-w-xs truncate" title={preview.source}>
+          <div className="flex items-center gap-2 text-xs text-[#7d6b59] min-w-0 max-w-full">
+            <span className="font-mono text-[11px] max-w-xs truncate min-w-0" title={preview.source}>
               原文：{preview.source}
             </span>
             {confidence === 'low' && (
-              <span className="text-amber-600 font-medium bg-amber-100 px-2 py-0.5 rounded-full text-[10px]">
+              <span className="text-amber-600 font-medium bg-amber-100 px-2 py-0.5 rounded-full text-[10px] shrink-0 whitespace-nowrap">
                 编码置信度低
               </span>
             )}
@@ -220,13 +238,13 @@ export function ImportPreviewModal({
         </div>
 
         {/* Body Split View */}
-        <div className="flex-1 flex min-h-0">
+        <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
           {/* Chapter list */}
-          <div className="w-72 border-r border-[#e5ddd3] flex flex-col bg-[#faf8f5]">
-            <div className="p-3 border-b border-[#e5ddd3] text-xs font-semibold text-[#7d6b59] flex items-center justify-between">
+          <div className="w-64 lg:w-72 shrink-0 min-h-0 min-w-0 border-r border-[#e5ddd3] flex flex-col bg-[#faf8f5]">
+            <div className="p-3 border-b border-[#e5ddd3] text-xs font-semibold text-[#7d6b59] flex items-center justify-between shrink-0">
               <span>识别章节 ({chapters.length})</span>
             </div>
-            <div className="flex-1 overflow-y-auto p-2 space-y-1">
+            <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1">
               {chapters.map((chapter, index) => {
                 const chapterNumber = getChapterNumber(chapters, index)
                 const titlePlaceholder = chapterNumber === undefined ? '前置内容' : `第 ${chapterNumber} 章`
@@ -235,16 +253,17 @@ export function ImportPreviewModal({
                   <div
                     key={chapter.id}
                     onClick={() => setSelected(index)}
-                    className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs cursor-pointer transition-colors ${
+                    className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs cursor-pointer transition-colors ${
                       isCurrent
                         ? 'bg-[#2d6a4f] text-white'
                         : 'hover:bg-[#efe6da] text-[#2c2523]'
                     }`}
                   >
-                    <span className="text-[10px] opacity-70 w-5 text-center font-mono">
+                    <span className="text-[10px] opacity-70 w-5 text-center font-mono shrink-0">
                       {chapterNumber ?? ''}
                     </span>
                     <Input
+                      inputSize="sm"
                       value={chapter.title}
                       placeholder={titlePlaceholder}
                       onClick={(e) => e.stopPropagation()}
@@ -255,7 +274,7 @@ export function ImportPreviewModal({
                           )
                         )
                       }
-                      className={`flex-1 bg-transparent border-none p-0 text-xs focus:outline-none ${
+                      className={`h-7 flex-1 min-w-0 bg-transparent border-none px-1.5 py-0 text-xs shadow-none focus-visible:ring-1 focus-visible:bg-white focus-visible:text-[#2c2523] ${
                         isCurrent ? 'text-white placeholder:text-white/60' : 'text-[#2c2523] placeholder:text-[#baa997]'
                       }`}
                     />
@@ -266,25 +285,25 @@ export function ImportPreviewModal({
           </div>
 
           {/* Chapter preview and editing */}
-          <div className="flex-1 flex flex-col bg-white">
-            <div className="px-5 py-3 border-b border-[#e5ddd3] flex items-center justify-between bg-[#faf8f5]">
-              <div className="flex items-center gap-3">
-                <span className="text-xs font-semibold text-[#2c2523]">
+          <div className="flex-1 flex flex-col min-h-0 min-w-0 bg-white">
+            <div className="px-4 py-2.5 border-b border-[#e5ddd3] flex flex-wrap items-center justify-between gap-2 bg-[#faf8f5] shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <span className="text-xs font-semibold text-[#2c2523] truncate min-w-0">
                   {current.title ||
                     (currentChapterNumber === undefined ? '前置内容' : `第 ${currentChapterNumber} 章`)}
                 </span>
-                <span className="text-[11px] text-[#7d6b59] bg-[#efe6da] px-2 py-0.5 rounded-full">
+                <span className="text-[11px] text-[#7d6b59] bg-[#efe6da] px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap">
                   {count(current.content).toLocaleString()} 字
                 </span>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1 shrink-0">
                 <Button
                   size="sm"
                   variant="ghost"
                   onClick={() => move(-1)}
                   disabled={selected === 0}
                   title="上移章节"
-                  className="h-7 px-2"
+                  className="h-7 px-2 shrink-0 whitespace-nowrap"
                 >
                   <ArrowUp size={14} />
                   <span className="text-[11px]">上移</span>
@@ -295,7 +314,7 @@ export function ImportPreviewModal({
                   onClick={() => move(1)}
                   disabled={selected === chapters.length - 1}
                   title="下移章节"
-                  className="h-7 px-2"
+                  className="h-7 px-2 shrink-0 whitespace-nowrap"
                 >
                   <ArrowDown size={14} />
                   <span className="text-[11px]">下移</span>
@@ -305,7 +324,7 @@ export function ImportPreviewModal({
                   variant="ghost"
                   onClick={split}
                   title="在当前光标处拆分章节"
-                  className="h-7 px-2"
+                  className="h-7 px-2 shrink-0 whitespace-nowrap"
                 >
                   <Split size={14} />
                   <span className="text-[11px]">光标处分章</span>
@@ -316,7 +335,7 @@ export function ImportPreviewModal({
                   onClick={merge}
                   disabled={selected >= chapters.length - 1}
                   title="与下一章合并"
-                  className="h-7 px-2"
+                  className="h-7 px-2 shrink-0 whitespace-nowrap"
                 >
                   <Merge size={14} />
                   <span className="text-[11px]">合并下一章</span>
@@ -328,30 +347,30 @@ export function ImportPreviewModal({
               ref={textarea}
               value={current.content}
               onChange={(e) => replace({ ...current, content: e.target.value })}
-              className="flex-1 p-6 text-sm leading-relaxed text-[#2c2523] resize-none outline-none font-serif bg-transparent overflow-y-auto"
+              className="flex-1 min-h-0 border-0 rounded-none p-6 text-sm leading-relaxed text-[#2c2523] resize-none outline-none focus-visible:ring-0 focus-visible:bg-transparent font-serif bg-transparent overflow-y-auto"
               placeholder="章节正文内容..."
             />
           </div>
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between px-6 py-4 border-t border-[#e5ddd3] bg-[#faf8f5]">
-          <div className="text-xs text-[#7d6b59]">
+        <DialogFooter className="flex-row sm:justify-between flex-wrap items-center gap-3 px-6 py-4 border-t border-[#e5ddd3] bg-[#faf8f5] shrink-0">
+          <div className="text-xs text-[#7d6b59] min-w-0">
             {error ? (
-              <span className="text-red-600">{error}</span>
+              <span className="text-red-600 break-words">{error}</span>
             ) : (
               <span>全书共 {characterCount.toLocaleString()} 字，已解析 {chapters.length} 章节</span>
             )}
           </div>
-          <div className="flex items-center gap-3">
-            <Button variant="secondary" onClick={onClose}>
+          <div className="flex items-center gap-3 shrink-0">
+            <Button variant="secondary" size="sm" onClick={onClose}>
               取消
             </Button>
-            <Button onClick={() => void finish()} aria-label="确认导入">
+            <Button size="sm" onClick={() => void finish()} aria-label="确认导入">
               确认导入并开始写作
             </Button>
           </div>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

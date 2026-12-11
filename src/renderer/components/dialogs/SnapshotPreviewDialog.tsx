@@ -21,12 +21,12 @@ export function SnapshotPreviewDialog({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent frame={false} className="flex flex-col max-h-[85vh] sm:max-w-2xl" closeLabel="关闭">
-        <DialogHeader>
-          <div className="flex flex-col gap-1">
-            <DialogTitle>{snapshot.name || snapshot.title}</DialogTitle>
-            <DialogDescription className="flex items-center gap-2 pt-1">
-              <Badge variant="secondary">
+      <DialogContent frame={false} className="w-[min(90vw,720px)] max-w-[720px] h-[78vh] max-h-[85vh] flex flex-col" closeLabel="关闭">
+        <DialogHeader className="pe-12">
+          <div className="flex flex-col gap-1 min-w-0">
+            <DialogTitle className="break-words">{snapshot.name || snapshot.title}</DialogTitle>
+            <DialogDescription className="flex flex-wrap items-center gap-2 pt-1">
+              <Badge variant="secondary" className="shrink-0">
                 {snapshotKindLabel[snapshot.snapshotKind] || snapshot.snapshotKind}
               </Badge>
               <span>
@@ -36,7 +36,7 @@ export function SnapshotPreviewDialog({
           </div>
         </DialogHeader>
 
-        <div className="flex-1 min-h-[260px] max-h-[50vh] overflow-hidden rounded-xl border border-[#e5ddd3] bg-white p-3 mx-6">
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden rounded-xl border border-[#e5ddd3] bg-white p-3 mx-6">
           <Textarea
             readOnly
             value={snapshot.content}
@@ -46,9 +46,9 @@ export function SnapshotPreviewDialog({
         </div>
 
         {confirming && (
-          <div className="mx-6 flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+          <div className="mx-6 flex flex-wrap items-center justify-between gap-2 shrink-0 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
             <span>恢复快照将先备份当前正文并覆盖当前章节。是否继续？</span>
-            <div className="flex gap-2">
+            <div className="flex gap-2 shrink-0">
               <Button type="button" size="sm" variant="ghost" onClick={() => setConfirming(false)}>
                 取消
               </Button>
@@ -59,7 +59,7 @@ export function SnapshotPreviewDialog({
           </div>
         )}
 
-        <DialogFooter>
+        <DialogFooter className="shrink-0 flex-wrap gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>
             返回
           </Button>

@@ -46,19 +46,19 @@ export function ConfirmActionDialog({
 
   return (
     <AlertDialog open={isOpen} onOpenChange={(open) => { if (!open) onCancel() }}>
-      <AlertDialogContent frame={false} ref={dialogRef} className="max-w-sm" role="alertdialog">
+      <AlertDialogContent frame={false} ref={dialogRef} className="flex flex-col max-h-[85vh] max-w-sm" role="alertdialog">
         <AlertDialogHeader className="pb-2">
-          <div className="flex items-center gap-2.5">
-            {variantIcon[confirmVariant]}
-            <AlertDialogTitle className="text-base">{title}</AlertDialogTitle>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="shrink-0 flex items-center">{variantIcon[confirmVariant]}</span>
+            <AlertDialogTitle className="text-base min-w-0 break-words">{title}</AlertDialogTitle>
           </div>
         </AlertDialogHeader>
 
-        <div className="px-6 text-[#4b5563] text-[13px] leading-[1.6]">
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 text-[#4b5563] text-[13px] leading-[1.6] break-words">
           {typeof message === 'string' ? <p className="m-0">{message}</p> : message}
         </div>
 
-        <AlertDialogFooter>
+        <AlertDialogFooter className="shrink-0">
           <Button variant="ghost" disabled={isLoading} onClick={onCancel}>
             {cancelText}
           </Button>

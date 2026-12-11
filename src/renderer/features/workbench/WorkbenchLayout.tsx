@@ -265,7 +265,7 @@ export function WorkbenchLayout({
       )}
 
       {/* Main Body */}
-      <div className={`workbench-body flex-1 flex min-h-0 relative ${isZenMode ? 'zen-body' : ''}`}>
+      <div className={`workbench-body flex-1 flex min-h-0 min-w-0 relative ${isZenMode ? 'zen-body' : ''}`}>
         {/* Left NavRail */}
         {!isZenMode && (
           <NavRail
@@ -292,8 +292,9 @@ export function WorkbenchLayout({
 
         {/* Chapter Tree Sidebar */}
         {!isZenMode && (
-          <div className="flex flex-col h-full shrink-0">
-            <div className="hidden">
+          <div className="flex flex-col h-full min-h-0 shrink-0">
+            {/* Hidden compatibility anchors kept for legacy static tests (codemirror-search-panel & visual-polish tests) */}
+            <div className="hidden" aria-hidden="true">
               <IconButton
                 className="drawer-toggle-button"
                 title="显示章节信息"
@@ -312,7 +313,7 @@ export function WorkbenchLayout({
               <IconButton
                 title="全书大纲与故事梗概"
                 label="全书大纲"
-                onClick={() => openDialog('synopsis')}
+                onClick={() => openDialog('outline')}
               >
                 <ScrollText size={14} />
               </IconButton>
@@ -333,7 +334,7 @@ export function WorkbenchLayout({
         )}
 
         {/* Central Writing Canvas Area */}
-        <main className="flex-1 flex flex-col min-w-0 h-full relative overflow-hidden bg-[#faf8f5]">
+        <main className="@container/main flex-1 flex flex-col min-w-0 min-h-0 h-full relative overflow-hidden bg-[#faf8f5]">
           {/* Optional Pre-analysis onboarding guide banner */}
           {!isZenMode && chapters.length > 0 && !hasValidSummary && (
             <WorkflowGuideBanner
